@@ -1,23 +1,40 @@
+from __future__ import (
+    annotations,
+)  # to allow forward type annotations (not yet defined, but used classes), required for python <3.14
+from abc import ABC, abstractmethod
+from functools import wraps
+import inspect
 import logging
 import os
+import sys
 from datetime import datetime, timezone, timedelta
 from pathlib import PurePath
 from copy import copy
 from collections import defaultdict
+import subprocess
+import tomllib  # python >=3.11
+from typing import Self, Type, get_type_hints
+
+# pylint: disable=logging-fstring-interpolation
+# TODO:
+# - udelat z BTRFSSnapshot config parseru genericky parser (jako to tam je na RetentionRule)
+# - pokracovat a mergnout configparser sem + udelat main a argparse
 
 LOG_ROWS = False  # wheter to log row numbers in the logger output
 
 if LOG_ROWS:
-    format = "%(asctime)s | %(levelname)s | %(filename)s:%(lineno)d | %(message)s"
+    LOG_FORMAT = "%(asctime)s | %(levelname)s | %(filename)s:%(lineno)d | %(message)s"
 else:
-    format = logging.BASIC_FORMAT
+    LOG_FORMAT = logging.BASIC_FORMAT
 
-logging.basicConfig(format=format)
+BACKUP_MODULES = []
+
+logging.basicConfig(format=LOG_FORMAT)
 log = logging.getLogger("backupus")
 
-log.setLevel(logging.INFO)
+log.setLevel(logging.DEBUG)
 
-timestamp_template = "%Y-%m-%d-%H:%M:%S"
+TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 # timestamp = datetime.now(timezone.utc).strftime(timestamp_template)
 
 # TODO:
@@ -31,6 +48,28 @@ class Command:
         self.time_limit = time_limit
 
 
+def enforce_types(func):
+    sig = inspect.signature(func)
+    type_hints = get_type_hints(func)
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        bound = sig.bind(*args, **kwargs)
+        bound.apply_defaults()
+
+        # Check each argument with a type hint
+        for name, value in bound.arguments.items():
+            if name in type_hints:
+                expected_type = type_hints[name]
+                if not isinstance(value, expected_type):
+                    raise TypeError(
+                        f"Argument '{name}' must be {expected_type}, got {type(value)}"
+                    )
+        return func(*args, **kwargs)
+
+    return wrapper
+
+
 class RetentionRule:
     """
     Class describing retention scheme
@@ -41,12 +80,19 @@ class RetentionRule:
     """
 
     def __init__(self, min_age: int, count: int, name: str | None = None):
+        enforce_types = (("min_age", int), ("count", int))
+        for param, req_type in enforce_types:
+            if not isinstance(locals()[param], req_type):
+                raise ValueError(
+                    f"parameter {param}={locals()[param]} type mismatch (required:{req_type} actual:{type(locals()[param])}"
+                )
         if min_age <= 0:
             raise ValueError(
                 f"Incorrect value for max_age (must be positive): {min_age}"
             )
         if count <= 0:
             raise ValueError(f"Invalid count, must be > 0: {count}")
+
         if name is None:
             self.name = f"{min_age}/{count}"
         else:
@@ -58,119 +104,24 @@ class RetentionRule:
         return self.name
 
 
-class Backup:
-    def __init__(self, name: str, timestamp: datetime):
-        if name != PurePath(name).name:
-            raise ValueError(
-                f"Invalid backup name, must be single name, not a directory or similar: {name}"
-            )
-        self.name = name
-        if not isinstance(timestamp, datetime):
-            raise ValueError(f"Invalid timestamp: {timestamp}")
-        self.timestamp = timestamp
+class BackupModule:
 
+    def __init__(self, ret_rules: list[RetentionRule]):
+        self.ret_rules = ret_rules
 
-class BTRFS_Snapshot:
-    def __init__(self, src, dst_root, retentions, read_only=True):
-        self.src = src
-        self.dst_root = dst_root
-        self.retentions = retentions
-        self.read_only = read_only
-
-    @property
-    def commands(self):
-        return [
-            Command(
-                "btrfs",
-                "subvol snapshot -r".split()
-                + [self.src]
-                + [self.dst_root + "timestamp"],
-                60,
-            ),
-        ]
-
-
-def timestamp_from_name(name):
-    # get datetime from string
-    timestamp = datetime.strptime(name, timestamp_template)
-    timestamp = timestamp.replace(tzinfo=timezone.utc)
-    return timestamp
-
-
-def timestamp_to_name(dtime=None):
-    # return standardized timestamp as string
-    if dtime == None:
-        timestamp = datetime.now(timezone.utc).strftime(timestamp_template)
-    else:
-        if not isinstance(dtime, datetime):
-            raise ValueError(f"Invalid datetime: {dtime}")
-        timestamp = dtime.strftime(timestamp_template)
-    return timestamp
-
-
-class RetentionRunResult:
-    def __init__(
-        self,
-        backups_to_keep: list[Backup],
-        backups_to_delete: list[Backup],
-        new_backup_required: bool,
-        mapping: dict,
-    ):
-        self.backups_to_keep = backups_to_keep
-        self.backups_to_delete = backups_to_delete
-        self.new_backup_required = new_backup_required
-        self.mapping = mapping
-
-
-class Toucher:
-    def __init__(self, dest_dir, ret_rules: list[RetentionRule]):
-        self.dest_dir = dest_dir
-        self.ret_rules = copy(ret_rules)  # better keep a copy of list
-
-    @property
-    def commands(self):
-        return [Command("/bin/touch", [self.dest_dir])]
-
+    @abstractmethod
     def get_current_backups(self) -> list[Backup]:
-        backups = []
-        try:
-            dirs = [x.path for x in os.scandir(self.dest_dir) if x.is_dir()]
-        except Exception as e:
-            log.fatal(f"Error while reading backup directory {self.dest_dir}: {e}")
-            raise
-        dirs.sort()
-        for entry in dirs:
-            backup_name = os.path.basename(entry)
-            try:
-                timestamp = timestamp_from_name(backup_name)
-                # log.debug(f"found backup: {backup} ({timestamp})")
-                backups.append(Backup(backup_name, timestamp))
-            except ValueError as e:
-                log.info(f"Ignoring unparsable entry: {entry} ({e})")
+        pass
 
-        return backups
+    @abstractmethod
+    def create_fresh_backup(self) -> None:
+        # raises exception on failure
+        pass
 
-    def create_fresh_backup(self):
-        timestamp = timestamp_to_name()
-        try:
-            log.info(f"Creating new backup {timestamp}...")
-            os.makedirs(self.dest_dir, exist_ok=True)
-            os.mkdir(os.path.join(self.dest_dir, timestamp))
-        except Exception as e:
-            log.fatal(
-                f"Error creating a new backup ({os.path.join(self.dest_dir, timestamp)}): {e}"
-            )
-            raise
-
-    def delete_backup(self, backup: Backup):
-        full_path = os.path.join(self.dest_dir, backup.name)
-        try:
-            log.info(f"Deleting {full_path}")
-            os.rmdir(full_path)
-
-        except Exception as e:
-            log.error(f"Deleting of {full_path} failed: {e}")
-            raise
+    @abstractmethod
+    def delete_backup(self, backup: Backup) -> None:
+        # raises exception on failure
+        pass
 
     def retention_process(self):
         """
@@ -180,9 +131,13 @@ class Toucher:
         """
         now = datetime.now(timezone.utc)
         log.debug(f"Now: {timestamp_to_name(now)}")
-        ret_rules = self.ret_rules
-        ret_rules.sort(key=lambda x: x.min_age)  # sort ret rules from shortest in time
-        all_backups = self.get_current_backups()  # already sorted oldest -> newest
+
+        ret_rules = sorted(
+            self.ret_rules, key=lambda x: x.min_age
+        )  # sort ret rules from shortest in time
+        all_backups = sorted(
+            self.get_current_backups(), key=lambda x: x.timestamp
+        )  # already sorted oldest -> newest
         retention_map = {}  # map Retention rule -> Backup.name
         for ret_rule in ret_rules:
             buffer = []  # buffer of `count` backups as we see them fitting
@@ -216,7 +171,7 @@ class Toucher:
             for backup in v:
                 backup_map[backup.name].append(k)
 
-        log.debug(f"Backup mapping:")
+        log.debug("Backup mapping:")
         for backup in all_backups:
             log.debug(
                 f"\t {backup.name}: {", ".join(map(str, backup_map[backup.name]))}"
@@ -250,11 +205,239 @@ class Toucher:
         )
         return result
 
-    def purge(self):
-        log.info("Purging no longer needed backups...")
-        retention_result = self.retention_process()
-        for backup in retention_result.backups_to_delete:
-            self.delete_backup(backup)
+
+class Backup:
+    def __init__(self, name: str, timestamp: datetime, owner: BackupModule):
+        if name != PurePath(name).name:
+            raise ValueError(
+                f"Invalid backup name, must be single name, not a directory or similar: {name}"
+            )
+        self.name = name
+        if not isinstance(timestamp, datetime):
+            raise ValueError(f"Invalid timestamp: {timestamp}")
+        self.timestamp = timestamp
+        self.owner = owner
+
+    def delete(self):
+        self.owner.delete_backup(self)
+
+
+class BTRFSSnapshot(BackupModule):
+
+    def __init__(
+        self,
+        volume: str,
+        snapshots_dir: str,
+        ret_rules: list[RetentionRule],
+        read_only: bool = True,
+    ):
+        super().__init__(ret_rules=ret_rules)
+        self.volume = volume
+        self.snapshots_dir = snapshots_dir
+        self.ret_rules = ret_rules
+        self.read_only = read_only
+
+    def create_fresh_backup(self) -> None:
+        backup_name = timestamp_to_name()
+        destination = os.path.join(self.snapshots_dir, backup_name)
+        os.makedirs(self.snapshots_dir, exist_ok=True)
+        result = shell("btrfs", ["subvol", "snapshot", "-r", self.volume, destination])
+        if result.returncode is not None and result.returncode == 0:
+            log.info(f"Created snapshot of {self.volume} as {destination}")
+            return
+        msg = f"Failed to create snapshot of {self.volume} as {destination}"
+        log.critical(msg)
+        raise RuntimeError(msg)
+
+    def get_current_backups(self) -> list[Backup]:
+        log.debug(f"Scanning for backups in {self.snapshots_dir}")
+        snaps = [_ for _ in os.scandir(self.snapshots_dir) if _.is_dir()]
+        backups = []
+        for snap in snaps:
+            # all btrfs subvols have inode==256,
+            # don't use .inode() as it uses readdir(3) and we must use stat(3) syscall to reflect mountpoints
+            # and not mere directories. The snaps acts as a mounted volume on that dir.
+            inode = os.stat(snap.path).st_ino
+            basename = os.path.basename(snap.path)
+            if inode != 256:
+                log.error(
+                    f"Non-snapshot directory found in among snapshots (inode {inode} != 256), ignoring: {snap.path}"
+                )
+                continue
+            try:
+                timestamp = timestamp_from_name(basename)
+            except ValueError:
+                log.error(f"Ignoring unparsable directory: {snap.path}")
+                continue
+            backups.append(Backup(basename, timestamp, self))
+        return backups
+
+    def delete_backup(self, backup: Backup) -> None:
+        log.info(f"Deleting backup {backup.name}")
+        result = shell(
+            "btrfs", ["subvol", "delete", os.path.join(self.snapshots_dir, backup.name)]
+        )
+        if result.returncode is not None and result.returncode == 0:
+            log.info(f"Backup {backup.name} deleted.")
+            return
+        msg = f"Deletion of {backup.name} failed"
+        log.critical(msg)
+        log.error("Error output:%s", result.stderr)
+        raise RuntimeError(msg)
+
+    # TODO: make this mandatory in the upper class (as abstract method)
+    @classmethod
+    def parse_from_toml(cls, toml: dict) -> Self:
+        """
+        Loads an instance of this class based on toml_string variables
+        """
+        log.debug(f"Parsing config: {toml}")
+        raw_ret_rules = toml.get("ret_rules")
+        ret_rules = []  # proper objects
+        if raw_ret_rules is None:
+            raise ValueError("Missing 'ret_rules' key in config.")
+        if not isinstance(raw_ret_rules, list):
+            raise ValueError("ret_rules must be a list")
+        for rule in raw_ret_rules:
+            ret_rules.append(RetentionRule(**rule))
+        instance = cls(
+            volume=toml["volume"],
+            snapshots_dir=toml["snapshots_dir"],
+            ret_rules=ret_rules,
+        )
+        log.debug("Config parse successful.")
+        return instance
+
+
+BACKUP_MODULES.append(BTRFSSnapshot)
+
+
+class RetentionRunResult:
+    def __init__(
+        self,
+        backups_to_keep: list[Backup],
+        backups_to_delete: list[Backup],
+        new_backup_required: bool,
+        mapping: dict,
+    ):
+        self.backups_to_keep = backups_to_keep
+        self.backups_to_delete = backups_to_delete
+        self.new_backup_required = new_backup_required
+        self.mapping = mapping
+
+
+class ShellCallResult:
+    """
+    result of a call of shell()
+    if the command timed out, returncode is None
+    """
+
+    def __init__(
+        self, returncode: int | None, stderr: str, stdout: str, cmd: str, args: list
+    ):
+        self.returncode = returncode
+        self.stderr = stderr
+        self.stdout = stdout
+        self.cmd = cmd
+        self.args = args
+
+    def debug_dump(self) -> str:
+        return f"cmd: {self.cmd}\nargs: {self.args}\nreturncode: {self.returncode}\nstdout:{self.stdout}\nstderr{self.stderr}"
+
+
+class Toucher(BackupModule):
+    def __init__(self, dest_dir):
+        self.dest_dir = dest_dir
+
+    def get_current_backups(self) -> list[Backup]:
+        backups = []
+        try:
+            dirs = [x.path for x in os.scandir(self.dest_dir) if x.is_dir()]
+        except Exception as e:
+            log.fatal(f"Error while reading backup directory {self.dest_dir}: {e}")
+            raise
+        dirs.sort()
+        for entry in dirs:
+            backup_name = os.path.basename(entry)
+            try:
+                timestamp = timestamp_from_name(backup_name)
+                # log.debug(f"found backup: {backup} ({timestamp})")
+                backups.append(Backup(backup_name, timestamp, self))
+            except ValueError as e:
+                log.info(f"Ignoring unparsable entry: {entry} ({e})")
+
+        return backups
+
+    def create_fresh_backup(self) -> None:
+        timestamp = timestamp_to_name()
+        try:
+            log.info(f"Creating new backup {timestamp}...")
+            os.makedirs(self.dest_dir, exist_ok=True)
+            os.mkdir(os.path.join(self.dest_dir, timestamp))
+        except Exception as e:
+            log.fatal(
+                f"Error creating a new backup ({os.path.join(self.dest_dir, timestamp)}): {e}"
+            )
+            raise
+
+    def delete_backup(self, backup: Backup) -> None:
+        full_path = os.path.join(self.dest_dir, backup.name)
+        try:
+            log.info(f"Deleting {full_path}")
+            os.rmdir(full_path)
+
+        except Exception as e:
+            log.error(f"Deleting of {full_path} failed: {e}")
+            raise
+
+
+def timestamp_from_name(name):
+    # get datetime from string
+    timestamp = datetime.strptime(name, TIMESTAMP_TEMPLATE)
+    timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp
+
+
+def timestamp_to_name(dtime=None):
+    # return standardized timestamp as string
+    if dtime == None:
+        timestamp = datetime.now(timezone.utc).strftime(TIMESTAMP_TEMPLATE)
+    else:
+        if not isinstance(dtime, datetime):
+            raise ValueError(f"Invalid datetime: {dtime}")
+        timestamp = dtime.strftime(TIMESTAMP_TEMPLATE)
+    return timestamp
+
+
+def shell(cmd: str, args: list[str] | None = None, timeout=60) -> ShellCallResult:
+    """
+    executes a shell command and terminates it at latest in timeout seconds
+    """
+    log.debug(f"Runnning cmd:{cmd} args:{args} ; timeout={timeout}s")
+    stdout = ""
+    stderr = ""
+    returncode = None
+    if args is None:
+        args = []
+    try:
+        result = subprocess.run(
+            [cmd, *args], timeout=timeout, capture_output=True, text=True
+        )
+        log.debug(f"Command finished. EC={result.returncode}")
+        log.debug(f"Command output: {result.stdout}")
+        log.debug(f"Command error output: {result.stderr}")
+        stdout = str(result.stdout)
+        stderr = str(result.stderr)
+        returncode = result.returncode
+    except subprocess.TimeoutExpired:
+        log.critical(f"Command failed (timeout expired): {cmd} {args}")
+    except Exception as e:
+        log.critical(f"Unexpected exception {e.__class__} while running command: {e}")
+    result = ShellCallResult(
+        stderr=stderr, stdout=stdout, returncode=returncode, cmd=cmd, args=args
+    )
+
+    return result
 
 
 def populate(dest_dir):
@@ -272,25 +455,40 @@ def populate(dest_dir):
 # populate("./tmp")
 
 
-class Task:
-    def __init__(self, module_instance, retention: list[RetentionRule]):
-        self.module = module_instance
-        self.retention = retention
+def main():
+    ret_rules = [
+        RetentionRule(name="10sec", min_age=10, count=10),
+        RetentionRule(name="30sec", min_age=30, count=3),
+        RetentionRule(min_age=60, count=3),
+        RetentionRule(name="hourly", min_age=3600, count=3),
+    ]
+
+    btrfs = BTRFSSnapshot(
+        volume="/data/tmp/backup-test/origin",
+        snapshots_dir="/data/tmp/backup-test/snapshots",
+        ret_rules=ret_rules,
+    )
+    print(f"BACKUPS: {btrfs.get_current_backups()}")
+    x = btrfs.retention_process()
+    for backup_name in sorted(x.mapping.keys()):
+        print(f"\t {backup_name}: {", ".join(map(str, x.mapping[backup_name]))}")
+    btrfs.create_fresh_backup()
+    for backup in x.backups_to_delete:
+        backup.delete()
+
+    sys.exit(0)
+    s = Toucher("./tmp")
+    x = retention_process(s.get_current_backups(), ret_rules)
+    if x.new_backup_required:
+        s.create_fresh_backup()
+    # s.create_fresh_backup()
+    print(f"Backup mapping:")
+    for backup_name in sorted(x.mapping.keys()):
+        print(f"\t {backup_name}: {", ".join(map(str, x.mapping[backup_name]))}")
+    for backup in x.backups_to_delete:
+        backup.delete()
+    # s.get_current_backups()
 
 
-ret_rules = [
-    RetentionRule(name="10sec", min_age=10, count=10),
-    RetentionRule(name="30sec", min_age=30, count=3),
-    RetentionRule(min_age=60, count=3),
-    RetentionRule(name="hourly", min_age=3600, count=3),
-]
-s = Toucher("./tmp", ret_rules=ret_rules)
-x = s.retention_process()
-if x.new_backup_required:
-    s.create_fresh_backup()
-# s.create_fresh_backup()
-print(f"Backup mapping:")
-for backup_name in sorted(x.mapping.keys()):
-    print(f"\t {backup_name}: {", ".join(map(str, x.mapping[backup_name]))}")
-# s.purge()
-# s.get_current_backups()
+if __name__ == "__main__":
+    main()
