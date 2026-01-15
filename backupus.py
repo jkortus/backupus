@@ -2,6 +2,7 @@ from __future__ import (
     annotations,
 )  # to allow forward type annotations (not yet defined, but used classes), required for python <3.14
 from abc import ABC, abstractmethod
+import argparse
 from functools import wraps
 import inspect
 import logging
@@ -17,7 +18,6 @@ from typing import Self, Type, get_type_hints
 
 # pylint: disable=logging-fstring-interpolation
 # TODO:
-# - udelat z BTRFSSnapshot config parseru genericky parser (jako to tam je na RetentionRule)
 # - pokracovat a mergnout configparser sem + udelat main a argparse
 
 LOG_ROWS = False  # wheter to log row numbers in the logger output
@@ -32,7 +32,7 @@ BACKUP_MODULES = []
 logging.basicConfig(format=LOG_FORMAT)
 log = logging.getLogger("backupus")
 
-log.setLevel(logging.DEBUG)
+log.setLevel(logging.ERROR)
 
 TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 # timestamp = datetime.now(timezone.utc).strftime(timestamp_template)
@@ -205,6 +205,32 @@ class BackupModule:
         )
         return result
 
+    @classmethod
+    def parse_from_toml(cls, toml: dict) -> Self:
+        """
+        Loads an instance of this class based on toml_string variables
+        """
+        log.debug(f"Parsing config: {toml}")
+        raw_ret_rules = toml.get("ret_rules")
+        ret_rules = []  # proper objects
+        if raw_ret_rules is None:
+            raise ValueError("Missing 'ret_rules' key in config.")
+        if not isinstance(raw_ret_rules, list):
+            raise ValueError("ret_rules must be a list")
+        for rule in raw_ret_rules:
+            log.debug(f"RetentionRule({rule=})")
+            ret_rules.append(RetentionRule(**rule))
+        instance_args = copy(toml)
+        del instance_args["ret_rules"]  # processed separately
+        try:
+            del instance_args["module"]  # extra param
+        except KeyError:
+            pass
+        log.debug(f"{cls.__name__}({instance_args=})")
+        instance = cls(ret_rules=ret_rules, **instance_args)
+        log.debug("Config parse successful.")
+        return instance
+
 
 class Backup:
     def __init__(self, name: str, timestamp: datetime, owner: BackupModule):
@@ -220,6 +246,9 @@ class Backup:
 
     def delete(self):
         self.owner.delete_backup(self)
+
+    def __str__(self) -> str:
+        return f"{self.name}"
 
 
 class BTRFSSnapshot(BackupModule):
@@ -285,28 +314,8 @@ class BTRFSSnapshot(BackupModule):
         log.error("Error output:%s", result.stderr)
         raise RuntimeError(msg)
 
-    # TODO: make this mandatory in the upper class (as abstract method)
-    @classmethod
-    def parse_from_toml(cls, toml: dict) -> Self:
-        """
-        Loads an instance of this class based on toml_string variables
-        """
-        log.debug(f"Parsing config: {toml}")
-        raw_ret_rules = toml.get("ret_rules")
-        ret_rules = []  # proper objects
-        if raw_ret_rules is None:
-            raise ValueError("Missing 'ret_rules' key in config.")
-        if not isinstance(raw_ret_rules, list):
-            raise ValueError("ret_rules must be a list")
-        for rule in raw_ret_rules:
-            ret_rules.append(RetentionRule(**rule))
-        instance = cls(
-            volume=toml["volume"],
-            snapshots_dir=toml["snapshots_dir"],
-            ret_rules=ret_rules,
-        )
-        log.debug("Config parse successful.")
-        return instance
+    def __str__(self) -> str:
+        return f"{self.__class__.__name__}({self.volume})"
 
 
 BACKUP_MODULES.append(BTRFSSnapshot)
@@ -343,52 +352,6 @@ class ShellCallResult:
 
     def debug_dump(self) -> str:
         return f"cmd: {self.cmd}\nargs: {self.args}\nreturncode: {self.returncode}\nstdout:{self.stdout}\nstderr{self.stderr}"
-
-
-class Toucher(BackupModule):
-    def __init__(self, dest_dir):
-        self.dest_dir = dest_dir
-
-    def get_current_backups(self) -> list[Backup]:
-        backups = []
-        try:
-            dirs = [x.path for x in os.scandir(self.dest_dir) if x.is_dir()]
-        except Exception as e:
-            log.fatal(f"Error while reading backup directory {self.dest_dir}: {e}")
-            raise
-        dirs.sort()
-        for entry in dirs:
-            backup_name = os.path.basename(entry)
-            try:
-                timestamp = timestamp_from_name(backup_name)
-                # log.debug(f"found backup: {backup} ({timestamp})")
-                backups.append(Backup(backup_name, timestamp, self))
-            except ValueError as e:
-                log.info(f"Ignoring unparsable entry: {entry} ({e})")
-
-        return backups
-
-    def create_fresh_backup(self) -> None:
-        timestamp = timestamp_to_name()
-        try:
-            log.info(f"Creating new backup {timestamp}...")
-            os.makedirs(self.dest_dir, exist_ok=True)
-            os.mkdir(os.path.join(self.dest_dir, timestamp))
-        except Exception as e:
-            log.fatal(
-                f"Error creating a new backup ({os.path.join(self.dest_dir, timestamp)}): {e}"
-            )
-            raise
-
-    def delete_backup(self, backup: Backup) -> None:
-        full_path = os.path.join(self.dest_dir, backup.name)
-        try:
-            log.info(f"Deleting {full_path}")
-            os.rmdir(full_path)
-
-        except Exception as e:
-            log.error(f"Deleting of {full_path} failed: {e}")
-            raise
 
 
 def timestamp_from_name(name):
@@ -452,10 +415,112 @@ def populate(dest_dir):
         os.makedirs(bname, exist_ok=True)
 
 
+def parse_config(config: str) -> list[BackupModule]:
+    with open(config, "rb") as fd:
+        data = tomllib.load(fd)
+    log.debug(f"Config data: {data}")
+    log.debug(f"Available modules: {BACKUP_MODULES}")
+    instances = []
+    for section in data.keys():
+        if "module" not in data[section]:
+            raise ValueError(f"'module' key is mandatory in {section}")
+        requested_module = data[section]["module"]
+        log.debug(f"Section: {section}")
+        log.debug(f"Module: {requested_module}")
+
+        try:
+            for module in BACKUP_MODULES:
+                if module.__name__ == requested_module:
+                    instances.append(module.parse_from_toml(data[section]))
+        except Exception as e:
+            log.error(f"Error while parsing '{config}' section '{section}': {e}")
+            raise
+    return instances
+
+
 # populate("./tmp")
 
 
+def get_parser():
+    parser = argparse.ArgumentParser(
+        prog="Backupus", description="Automatic backup tool"
+    )
+    parser.add_argument("--config", help="Configuration file in TOML format")
+    parser.add_argument(
+        "--debug", help="Debug output", action="store_true", default=False
+    )
+    parser.add_argument(
+        "--force-new",
+        help="Forces creation of new backup even though it is not required by retention rules.",
+        action="store_true",
+        default=False,
+    )
+    parser.add_argument("command")
+
+    return parser
+
+
 def main():
+    parser = get_parser()
+    args = parser.parse_args()
+    if args.debug:
+        log.setLevel(logging.DEBUG)
+
+    try:
+        instances = parse_config(args.config)
+        backups = []
+
+        match args.command:
+            case "show":
+                for instance in instances:
+                    result = instance.retention_process()
+                    print(f"{instance}:")
+                    for k, v in result.mapping.items():
+                        print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
+                    if result.new_backup_required:
+                        print(
+                            "\tNew Backup is required! Old one is already older than the smallest retention window."
+                        )
+            case "new":
+                for instance in instances:
+                    result = instance.retention_process()
+                    if result.new_backup_required or args.force_new:
+                        if args.force_new:
+                            print(
+                                "Crating new backup on user request (ignoring retention rules)."
+                            )
+                        print(f"{instance} requires new backup. Executing...")
+                        instance.create_fresh_backup()
+                        print(f"Backup created.")
+                    else:
+                        print(f"{instance} does not require new backup yet.")
+
+            case "purge":
+                print("Purging old backups...")
+                for instance in instances:
+                    result = instance.retention_process()
+                    print(f"{instance}:")
+                    # TODO: tady bysme meli spis brat mapu jako zaklad a ne jednotlive promenne
+                    #       nebo to jinak sladit s mapou a show commandem (ukazujem neco jineho nez mazeme)
+                    for backup in result.backups_to_delete:
+                        print(f"\tdeleting {backup}")
+                        try:
+                            backup.delete()
+                        except Exception as e:
+                            print(f"Error while deleting {backup}: {e}.")
+                print("Finished.")
+
+            case _:
+                print(f"Unknown command: {args.command}", file=sys.stderr)
+
+    except Exception as e:
+        log.error(f"ERROR: {e}")
+
+    # for backup in instance.get_current_backups():
+    #    log.debug(f"Backup: {backup.name}")
+
+
+def main_old():
     ret_rules = [
         RetentionRule(name="10sec", min_age=10, count=10),
         RetentionRule(name="30sec", min_age=30, count=3),
