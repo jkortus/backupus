@@ -14,11 +14,12 @@ from copy import copy
 from collections import defaultdict
 import subprocess
 import tomllib  # python >=3.11
+import traceback
 from typing import Self, Type, get_type_hints
 
 # pylint: disable=logging-fstring-interpolation
 # TODO:
-# - pokracovat a mergnout configparser sem + udelat main a argparse
+# - testy
 
 LOG_ROWS = False  # wheter to log row numbers in the logger output
 
@@ -182,7 +183,9 @@ class BackupModule:
 
         fresh_backup_needed = False
         if len(all_backups) == 0:
-            fresh_backup_needed = True
+            log.debug("No backups found, new one is required.")
+            seconds_to_new_backup = -0.1  # any negative number is good
+
         else:
             last_backup_age = now - all_backups[-1].timestamp
             log.debug(f"Last backup age: {last_backup_age}s")
@@ -192,16 +195,17 @@ class BackupModule:
             msg = f"Next backup: {time_of_new_backup} "
             if time_of_new_backup < now:
                 msg += f"({(now-time_of_new_backup)}s overdue)"
+                seconds_to_new_backup = -1 * (now - time_of_new_backup).total_seconds()
             else:
                 msg += f"(in {(time_of_new_backup-now)}s)"
+                seconds_to_new_backup = (time_of_new_backup - now).total_seconds()
             log.info(msg)
-            if time_of_new_backup <= now:
-                fresh_backup_needed = True
+
         result = RetentionRunResult(
             backups_to_delete=backups_to_delete,
             backups_to_keep=backups_to_keep,
             mapping=backup_map,
-            new_backup_required=fresh_backup_needed,
+            seconds_to_new_backup=seconds_to_new_backup,
         )
         return result
 
@@ -326,13 +330,13 @@ class RetentionRunResult:
         self,
         backups_to_keep: list[Backup],
         backups_to_delete: list[Backup],
-        new_backup_required: bool,
         mapping: dict,
+        seconds_to_new_backup: float,  # new backup required if <= 0
     ):
         self.backups_to_keep = backups_to_keep
         self.backups_to_delete = backups_to_delete
-        self.new_backup_required = new_backup_required
         self.mapping = mapping
+        self.seconds_to_new_backup = seconds_to_new_backup
 
 
 class ShellCallResult:
@@ -416,6 +420,7 @@ def populate(dest_dir):
 
 
 def parse_config(config: str) -> list[BackupModule]:
+    log.debug(f"Parsing config file: {config}")
     with open(config, "rb") as fd:
         data = tomllib.load(fd)
     log.debug(f"Config data: {data}")
@@ -441,11 +446,13 @@ def parse_config(config: str) -> list[BackupModule]:
 # populate("./tmp")
 
 
-def get_parser():
+def get_parser(commands: list[str]):
     parser = argparse.ArgumentParser(
         prog="Backupus", description="Automatic backup tool"
     )
-    parser.add_argument("--config", help="Configuration file in TOML format")
+    parser.add_argument(
+        "--config", help="Configuration file in TOML format", required=True
+    )
     parser.add_argument(
         "--debug", help="Debug output", action="store_true", default=False
     )
@@ -455,13 +462,72 @@ def get_parser():
         action="store_true",
         default=False,
     )
-    parser.add_argument("command")
+    parser.add_argument(
+        "command",
+        metavar="COMMAND",
+        help=f"Command must be one of: {', '.join(commands)}",
+    )
 
     return parser
 
 
 def main():
-    parser = get_parser()
+    def show():
+        for instance in instances:
+            result = instance.retention_process()
+            print(f"{instance}:")
+            for k, v in result.mapping.items():
+                print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
+            if result.seconds_to_new_backup < 0:
+                delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
+                new_date = datetime.now().replace(microsecond=0) - delta
+                print(
+                    f"New backup OVERDUE by (hh:mm:ss) {delta} (scheduled at {new_date}). Backup NOW!"
+                )
+            else:
+                delta = timedelta(seconds=int(result.seconds_to_new_backup))
+                new_date = datetime.now().replace(microsecond=0) + delta
+                print(
+                    f"New backup due in (hh:mm:ss): {delta}. Scheduled time: {new_date}"
+                )
+
+    def new_backup():
+        for instance in instances:
+            result = instance.retention_process()
+            if result.seconds_to_new_backup <= 0 or args.force_new:
+                if args.force_new:
+                    print(
+                        "Crating new backup on user request (ignoring retention rules)."
+                    )
+                print(f"{instance} requires new backup. Executing...")
+                instance.create_fresh_backup()
+                print(f"Backup created.")
+            else:
+                print(
+                    f"{instance} does not require new backup yet. Another one needed in (hh:mm:ss) {timedelta(seconds=int(result.seconds_to_new_backup))}"
+                )
+
+    def purge():
+        print("Purging old backups...")
+        for instance in instances:
+            result = instance.retention_process()
+            print(f"{instance}:")
+            # TODO: tady bysme meli spis brat mapu jako zaklad a ne jednotlive promenne
+            #       nebo to jinak sladit s mapou a show commandem (ukazujem neco jineho nez mazeme)
+            for backup in result.backups_to_delete:
+                print(f"\tdeleting {backup}")
+                try:
+                    backup.delete()
+                except Exception as e:
+                    print(f"Error while deleting {backup}: {e}.")
+        print("Finished.")
+
+    command_handlers = {
+        "show": show,
+        "new": new_backup,
+        "purge": purge,
+    }
+    parser = get_parser(commands=list(command_handlers.keys()))
     args = parser.parse_args()
     if args.debug:
         log.setLevel(logging.DEBUG)
@@ -470,89 +536,18 @@ def main():
         instances = parse_config(args.config)
         backups = []
 
-        match args.command:
-            case "show":
-                for instance in instances:
-                    result = instance.retention_process()
-                    print(f"{instance}:")
-                    for k, v in result.mapping.items():
-                        print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
-                    if result.new_backup_required:
-                        print(
-                            "\tNew Backup is required! Old one is already older than the smallest retention window."
-                        )
-            case "new":
-                for instance in instances:
-                    result = instance.retention_process()
-                    if result.new_backup_required or args.force_new:
-                        if args.force_new:
-                            print(
-                                "Crating new backup on user request (ignoring retention rules)."
-                            )
-                        print(f"{instance} requires new backup. Executing...")
-                        instance.create_fresh_backup()
-                        print(f"Backup created.")
-                    else:
-                        print(f"{instance} does not require new backup yet.")
-
-            case "purge":
-                print("Purging old backups...")
-                for instance in instances:
-                    result = instance.retention_process()
-                    print(f"{instance}:")
-                    # TODO: tady bysme meli spis brat mapu jako zaklad a ne jednotlive promenne
-                    #       nebo to jinak sladit s mapou a show commandem (ukazujem neco jineho nez mazeme)
-                    for backup in result.backups_to_delete:
-                        print(f"\tdeleting {backup}")
-                        try:
-                            backup.delete()
-                        except Exception as e:
-                            print(f"Error while deleting {backup}: {e}.")
-                print("Finished.")
-
-            case _:
-                print(f"Unknown command: {args.command}", file=sys.stderr)
+        handler = command_handlers.get(args.command)
+        if handler is None:
+            print(f"Unknown command: {args.command}", file=sys.stderr)
+            sys.exit(1)
+        handler()
 
     except Exception as e:
+        log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
         log.error(f"ERROR: {e}")
 
     # for backup in instance.get_current_backups():
     #    log.debug(f"Backup: {backup.name}")
-
-
-def main_old():
-    ret_rules = [
-        RetentionRule(name="10sec", min_age=10, count=10),
-        RetentionRule(name="30sec", min_age=30, count=3),
-        RetentionRule(min_age=60, count=3),
-        RetentionRule(name="hourly", min_age=3600, count=3),
-    ]
-
-    btrfs = BTRFSSnapshot(
-        volume="/data/tmp/backup-test/origin",
-        snapshots_dir="/data/tmp/backup-test/snapshots",
-        ret_rules=ret_rules,
-    )
-    print(f"BACKUPS: {btrfs.get_current_backups()}")
-    x = btrfs.retention_process()
-    for backup_name in sorted(x.mapping.keys()):
-        print(f"\t {backup_name}: {", ".join(map(str, x.mapping[backup_name]))}")
-    btrfs.create_fresh_backup()
-    for backup in x.backups_to_delete:
-        backup.delete()
-
-    sys.exit(0)
-    s = Toucher("./tmp")
-    x = retention_process(s.get_current_backups(), ret_rules)
-    if x.new_backup_required:
-        s.create_fresh_backup()
-    # s.create_fresh_backup()
-    print(f"Backup mapping:")
-    for backup_name in sorted(x.mapping.keys()):
-        print(f"\t {backup_name}: {", ".join(map(str, x.mapping[backup_name]))}")
-    for backup in x.backups_to_delete:
-        backup.delete()
-    # s.get_current_backups()
 
 
 if __name__ == "__main__":
