@@ -112,16 +112,29 @@ class BackupModule:
 
     @abstractmethod
     def get_current_backups(self) -> list[Backup]:
+        """
+        Returns a list of Backup objects representing backups this
+        module is aware of. This list is not guaranteed to be sorted!
+        """
         pass
 
     @abstractmethod
     def create_fresh_backup(self) -> None:
+        """
+        creates a fresh backup. No matter the retention rules, it always
+        creates a fresh one. Check retention_process() result to see if
+        a new backup is required.
+        Raises exception on failure.
+        """
         # raises exception on failure
         pass
 
     @abstractmethod
     def delete_backup(self, backup: Backup) -> None:
-        # raises exception on failure
+        """
+        Deletes backup represented by a backup object.
+        Raises exception on failure
+        """
         pass
 
     def retention_process(self):
