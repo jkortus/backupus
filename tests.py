@@ -4,7 +4,9 @@ import logging
 from time import sleep
 import backupus
 from backupus import Backup, BackupModule, RetentionRule, timestamp_to_name
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from unittest.mock import patch
+
 
 logging.basicConfig()
 log = logging.getLogger(__name__)
@@ -21,11 +23,12 @@ class Dummy(BackupModule):
         return self.backups
 
     def create_fresh_backup(self) -> None:
+        now = datetime.now(timezone.utc)
         self.backups.append(
             Backup(
-                name=timestamp_to_name(),
+                name=timestamp_to_name(now),
                 owner=self,
-                timestamp=datetime.now(timezone.utc),
+                timestamp=now,
             )
         )
 
@@ -102,6 +105,7 @@ class RetentionLogicTests(unittest.TestCase):
         )
 
     def test_single_retention_rule_one_count(self):
+        """test that single backup is always kept (last one standing)"""
         rules = [RetentionRule(min_age=1, count=1)]
         module = Dummy(rules)
         module.create_fresh_backup()
@@ -119,6 +123,7 @@ class RetentionLogicTests(unittest.TestCase):
         self.assertIn(module.get_current_backups()[-1], result.backups_to_keep)
 
     def test_single_retention_rule_more_counts(self):
+        """tests that the oldest not needed is discared and correct number of older is kept"""
         min_age = 1
         count = 2
         rules = [RetentionRule(min_age=min_age, count=count)]
@@ -141,10 +146,81 @@ class RetentionLogicTests(unittest.TestCase):
             self.assertIn(_, result.backups_to_keep)
         self.assertIn(backups[0], result.backups_to_delete)
 
+    def test_single_rule_span_selection(self):
+        """
+        Tests that from multiple available snapshots
+        the correct deterministic ones are selected
+        """
+        min_age = 10
+        count = 3
+        rules = [RetentionRule(min_age=min_age, count=count)]
+        module = Dummy(rules)
+        backups_total = count * 2
+        # fix the date so the simulated test date is always the same
+        fake_now = datetime(2026, 2, 9, 12, 0, 0, 0, timezone.utc)
+        # pre-create snapshots
+        orig_datetime = datetime
+        for i in range(backups_total)[::-1]:
+            timestamp = fake_now - timedelta(seconds=int(min_age / 2 * (i + 1)))
+            with patch("__main__.datetime") as mock_date:
+                mock_date.now.return_value = timestamp
+                mock_date.side_effect = lambda *args, **kw: orig_datetime(*args, **kw)
+                # need to patch isintance for the datetime object check in timestamp_to_name
+                with patch("backupus.isinstance", return_value=True):
+                    module.create_fresh_backup()
+        self.assertTrue(
+            # just make sure all are not the same datetime :)
+            len(set([_.name for _ in module.get_current_backups()]))
+            == backups_total
+        )
+        log.debug("Backups:")
+        for _ in module.get_current_backups():
+            log.debug(f"\t {_}")
+        # now patch the datetime.now again and do retention run
+        with patch("__main__.datetime") as mock_date:
+            mock_date.now.return_value = fake_now
+            mock_date.side_effect = lambda *args, **kw: datetime(*args, **kw)
+            with patch("backupus.datetime") as mock_date_b:
+                mock_date_b.now.return_value = fake_now
+                mock_date_b.side_effect = lambda *args, **kw: orig_datetime(*args, **kw)
+                with patch("backupus.isinstance", return_value=True):
+                    result = module.retention_process()
+        names_to_keep = [
+            # half-interval timestamps shall be skipped, full ones should be kept
+            # last one should be discarded also (:55)
+            "2026-02-09-11:59:30",
+            "2026-02-09-11:59:40",
+            "2026-02-09-11:59:50",
+        ]
+        self.assertEqual(names_to_keep, [_.name for _ in result.backups_to_keep])
+        # now create a new backup
+        with patch("__main__.datetime") as mock_date:
+            mock_date.now.return_value = fake_now
+            mock_date.side_effect = lambda *args, **kw: orig_datetime(*args, **kw)
+            # need to patch isintance for the datetime object check in timestamp_to_name
+            with patch("backupus.isinstance", return_value=True):
+                with patch("backupus.datetime") as mock_date_b:
+                    mock_date_b.now.return_value = fake_now
+                    mock_date_b.side_effect = lambda *args, **kw: orig_datetime(
+                        *args, **kw
+                    )
+                    module.create_fresh_backup()
+
+                    result = module.retention_process()
+        names_to_keep = [
+            # now the current newest backup should be accepted and the oldest one
+            # no longer
+            "2026-02-09-11:59:40",
+            "2026-02-09-11:59:50",
+            "2026-02-09-12:00:00",  # newest
+        ]
+        self.assertEqual(names_to_keep, [_.name for _ in result.backups_to_keep])
+
 
 if __name__ == "__main__":
     # let's be hacky and not include argparser :)
     if "--debug" in sys.argv:
         backupus.log.setLevel(logging.DEBUG)
+        log.setLevel(logging.DEBUG)
         sys.argv.pop(sys.argv.index("--debug"))
     unittest.main()
