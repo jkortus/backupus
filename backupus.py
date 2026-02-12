@@ -540,12 +540,6 @@ def get_parser(commands: list[str]):
         "--debug", help="Debug output", action="store_true", default=False
     )
     parser.add_argument(
-        "--force-new",
-        help="Forces creation of new backup even though it is not required by retention rules.",
-        action="store_true",
-        default=False,
-    )
-    parser.add_argument(
         "command",
         metavar="COMMAND",
         help=f"Command must be one of: {', '.join(commands)}",
@@ -580,13 +574,16 @@ def main():
                 log.error(f"ERROR: {e}")
                 error_exit = True
 
-    def new_backup():
+    def new_backup_forced():
+        return new_backup(force=True)
+
+    def new_backup(force=False):
         nonlocal error_exit
         for instance in instances:
             try:
                 result = instance.retention_process()
-                if result.seconds_to_new_backup <= 0 or args.force_new:
-                    if args.force_new:
+                if result.seconds_to_new_backup <= 0 or force:
+                    if force:
                         print(
                             "Crating new backup on user request (ignoring retention rules)."
                         )
@@ -627,6 +624,7 @@ def main():
     command_handlers = {
         "show": show,
         "new": new_backup,
+        "force-new": new_backup_forced,
         "purge": purge,
     }
     parser = get_parser(commands=list(command_handlers.keys()))
