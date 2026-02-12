@@ -147,8 +147,9 @@ class RetentionRule:
 
 class BackupModule:
 
-    def __init__(self, ret_rules: list[RetentionRule]):
+    def __init__(self, ret_rules: list[RetentionRule], label=""):
         self.ret_rules = ret_rules
+        self.label = label
 
     @abstractmethod
     def get_current_backups(self) -> list[Backup]:
@@ -263,7 +264,7 @@ class BackupModule:
         return result
 
     @classmethod
-    def parse_from_toml(cls, toml: dict) -> Self:
+    def parse_from_toml(cls, toml: dict, label: str = "") -> Self:
         """
         Loads an instance of this class based on toml_string variables
         """
@@ -283,6 +284,7 @@ class BackupModule:
             del instance_args["module"]  # extra param
         except KeyError:
             pass
+        instance_args["label"] = label
         log.debug(f"{cls.__name__}({instance_args=})")
         instance = cls(ret_rules=ret_rules, **instance_args)
         log.debug("Config parse successful.")
@@ -316,8 +318,9 @@ class BTRFSSnapshot(BackupModule):
         snapshots_dir: str,
         ret_rules: list[RetentionRule],
         read_only: bool = True,
+        label: str = "",
     ):
-        super().__init__(ret_rules=ret_rules)
+        super().__init__(ret_rules=ret_rules, label=label)
         self.volume = volume
         self.snapshots_dir = snapshots_dir
         self.ret_rules = ret_rules
@@ -375,15 +378,21 @@ class BTRFSSnapshot(BackupModule):
         raise RuntimeError(msg)
 
     def __str__(self) -> str:
-        return f"{self.__class__.__name__}({self.volume})"
+        return f"{self.__class__.__name__}({self.label}:{self.volume})"
 
 
 BACKUP_MODULES.append(BTRFSSnapshot)
 
 
 class RsyncSnapshot(BackupModule):
-    def __init__(self, ret_rules: list[RetentionRule], source: str, destination: str):
-        super().__init__(ret_rules=ret_rules)
+    def __init__(
+        self,
+        ret_rules: list[RetentionRule],
+        source: str,
+        destination: str,
+        label: str = "",
+    ):
+        super().__init__(ret_rules=ret_rules, label=label)
         self.source = source
         self.destination = destination
 
@@ -508,7 +517,9 @@ def parse_config(config: str) -> list[BackupModule]:
         try:
             for module in BACKUP_MODULES:
                 if module.__name__ == requested_module:
-                    instances.append(module.parse_from_toml(data[section]))
+                    instances.append(
+                        module.parse_from_toml(data[section], label=section)
+                    )
         except Exception as e:
             log.error(f"Error while parsing '{config}' section '{section}': {e}")
             raise
@@ -545,53 +556,72 @@ def get_parser(commands: list[str]):
 
 def main():
     def show():
+        nonlocal error_exit
         for instance in instances:
-            result = instance.retention_process()
-            print(f"{instance}:")
-            for k, v in result.mapping.items():
-                print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
-            if result.seconds_to_new_backup < 0:
-                delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
-                new_date = datetime.now().replace(microsecond=0) - delta
-                print(
-                    f"New backup OVERDUE by (hh:mm:ss) {delta} (scheduled at {new_date}). Backup NOW!"
-                )
-            else:
-                delta = timedelta(seconds=int(result.seconds_to_new_backup))
-                new_date = datetime.now().replace(microsecond=0) + delta
-                print(
-                    f"New backup due in (hh:mm:ss): {delta}. Scheduled time: {new_date}"
-                )
+            try:
+                result = instance.retention_process()
+                print(f"{instance}:")
+                for k, v in result.mapping.items():
+                    print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
+                if result.seconds_to_new_backup < 0:
+                    delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
+                    new_date = datetime.now().replace(microsecond=0) - delta
+                    print(
+                        f"New backup OVERDUE by (hh:mm:ss) {delta} (scheduled at {new_date}). Backup NOW!"
+                    )
+                else:
+                    delta = timedelta(seconds=int(result.seconds_to_new_backup))
+                    new_date = datetime.now().replace(microsecond=0) + delta
+                    print(
+                        f"New backup due in (hh:mm:ss): {delta}. Scheduled time: {new_date}"
+                    )
+            except Exception as e:
+                log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
+                log.error(f"ERROR: {e}")
+                error_exit = True
 
     def new_backup():
+        nonlocal error_exit
         for instance in instances:
-            result = instance.retention_process()
-            if result.seconds_to_new_backup <= 0 or args.force_new:
-                if args.force_new:
+            try:
+                result = instance.retention_process()
+                if result.seconds_to_new_backup <= 0 or args.force_new:
+                    if args.force_new:
+                        print(
+                            "Crating new backup on user request (ignoring retention rules)."
+                        )
+                    print(f"{instance} requires new backup. Executing...")
+                    instance.create_fresh_backup()
+                    print(f"Backup created.")
+                else:
                     print(
-                        "Crating new backup on user request (ignoring retention rules)."
+                        f"{instance} does not require new backup yet. Another one needed in (hh:mm:ss) {timedelta(seconds=int(result.seconds_to_new_backup))}"
                     )
-                print(f"{instance} requires new backup. Executing...")
-                instance.create_fresh_backup()
-                print(f"Backup created.")
-            else:
-                print(
-                    f"{instance} does not require new backup yet. Another one needed in (hh:mm:ss) {timedelta(seconds=int(result.seconds_to_new_backup))}"
-                )
+            except Exception as e:
+                log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
+                log.error(f"ERROR: {e}")
+                error_exit = True
 
     def purge():
+        nonlocal error_exit
         print("Purging old backups...")
         for instance in instances:
-            result = instance.retention_process()
-            print(f"{instance}:")
-            # TODO: tady bysme meli spis brat mapu jako zaklad a ne jednotlive promenne
-            #       nebo to jinak sladit s mapou a show commandem (ukazujem neco jineho nez mazeme)
-            for backup in result.backups_to_delete:
-                print(f"\tdeleting {backup}")
-                try:
-                    backup.delete()
-                except Exception as e:
-                    print(f"Error while deleting {backup}: {e}.")
+            try:
+                result = instance.retention_process()
+                print(f"{instance}:")
+                # TODO: tady bysme meli spis brat mapu jako zaklad a ne jednotlive promenne
+                #       nebo to jinak sladit s mapou a show commandem (ukazujem neco jineho nez mazeme)
+                for backup in result.backups_to_delete:
+                    print(f"\tdeleting {backup}")
+                    try:
+                        backup.delete()
+                    except Exception as e:
+                        print(f"Error while deleting {backup}: {e}.")
+            except Exception as e:
+                log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
+                log.error(f"ERROR: {e}")
+                error_exit = True
+
         print("Finished.")
 
     command_handlers = {
@@ -603,7 +633,7 @@ def main():
     args = parser.parse_args()
     if args.debug:
         log.setLevel(logging.DEBUG)
-
+    error_exit = False
     try:
         instances = parse_config(args.config)
         backups = []
@@ -618,6 +648,9 @@ def main():
         log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
         log.error(f"ERROR: {e}")
 
+    if error_exit:
+        log.error("Errors were encountered while processing.")
+        sys.exit(2)
     # for backup in instance.get_current_backups():
     #    log.debug(f"Backup: {backup.name}")
 
