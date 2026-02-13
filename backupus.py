@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 from __future__ import (
     annotations,
 )  # to allow forward type annotations (not yet defined, but used classes), required for python <3.14
