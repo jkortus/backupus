@@ -1,9 +1,9 @@
-[backup-home]
+[backup-example]
 module = "BTRFSSnapshot"
-# name, min_age (s), count
 volume = "/data/tmp/backup-test/origin"
 snapshots_dir = "/data/tmp/backup-test/snapshots"
 ret_rules = [
-    {name="10sec", min_age=60, count=3 },
-    {name="60sec", min_age=60, count=3 }
+    {name="10sec", min_age="10s", count=3 },
+    {name="60sec", min_age=60, count=3 },
+    {name="1day", min_age="1d", count=1},
 ]
