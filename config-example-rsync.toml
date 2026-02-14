@@ -1,0 +1,9 @@
+[backup-example]
+module = "RsyncSnapshot"
+source = "/source"
+snapshots_dir = "/rsync-snapshots"
+extra_args = ['-v', '--exclude-from=/tmp/exclusion.list.txt']
+ret_rules = [
+    {name="10sec", min_age=10, count=5 },
+    {name="1m", min_age="1m", count=3},
+]

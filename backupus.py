@@ -8,6 +8,7 @@ from functools import wraps
 import inspect
 import logging
 import os
+import shutil
 import sys
 from datetime import datetime, timezone, timedelta
 from pathlib import PurePath
@@ -108,6 +109,7 @@ class RetentionRule:
         age_str = str(age_str)
         age_str = age_str.replace(" ", "")  # ignore spaces
         mapping = (
+            ("Y", 12 * 30 * 24 * 60 * 60),
             ("M", 30 * 24 * 60 * 60),
             ("w", 7 * 24 * 60 * 60),
             ("d", 24 * 60 * 60),
@@ -137,6 +139,10 @@ class RetentionRule:
                 log.error(msg)
                 raise ValueError(msg)
             remainder = split[1]
+        if remainder != "":
+            msg = f"Invalid age specs: {remainder}"
+            log.error(msg)
+            raise ValueError(msg)
         if seconds < 1:
             raise ValueError(f"{age_str} conversion results in a negative age!")
         return seconds
@@ -359,7 +365,7 @@ class BTRFSSnapshot(BackupModule):
             try:
                 timestamp = timestamp_from_name(basename)
             except ValueError:
-                log.error(f"Ignoring unparsable directory: {snap.path}")
+                log.debug(f"Ignoring unparsable directory: {snap.path}")
                 continue
             backups.append(Backup(basename, timestamp, self))
         return backups
@@ -389,21 +395,103 @@ class RsyncSnapshot(BackupModule):
         self,
         ret_rules: list[RetentionRule],
         source: str,
-        destination: str,
+        snapshots_dir: str,
         label: str = "",
+        args: list[str] = [
+            "-a",  # archive
+            "-S",  # effective sparse files processing
+            "-H",  # keep hardlinks
+            "-A",  # preserve ACL
+            "-X",  # preserve extended attrs (like selinux)
+            "--delete",  # delete no longer existing files
+            "--max-alloc=10737418240",  # 10GB memory limit to allow millions of files
+        ],
+        extra_args: list[str] | None = None,
     ):
         super().__init__(ret_rules=ret_rules, label=label)
         self.source = source
-        self.destination = destination
+        # make sure we have "/" at the end, so the content of the dir
+        # is synced rather than the dir itself
+        if not self.source.endswith(os.path.sep):
+            self.source = self.source + os.path.sep
+        self.snapshots_dir = snapshots_dir
+        self.args = args
+        self.extra_args = extra_args
 
     def get_current_backups(self) -> list[Backup]:
-        return super().get_current_backups()
+        log.debug(f"Scanning for backups in {self.snapshots_dir}")
+        dirs = [_.name for _ in os.scandir(self.snapshots_dir) if _.is_dir()]
+        backups = []
+        for entry in dirs:
+            try:
+                timestamp = timestamp_from_name(entry)
+            except ValueError:
+                log.debug(f"Ignoring timestamp non-conforming dir: {entry}")
+                continue
+            backups.append(Backup(entry, timestamp, self))
+        return backups
 
     def create_fresh_backup(self) -> None:
-        return super().create_fresh_backup()
+        backup_name = timestamp_to_name()
+        destination = os.path.join(self.snapshots_dir, "current")
+        cmd_timeout = 60 * 60  # 1hr timeout
+        os.makedirs(destination, exist_ok=True)
+        rsync_args = [*self.args]
+        if self.extra_args is not None:
+            rsync_args.extend(self.extra_args)
+        rsync_args.extend([self.source, destination])
+        log.debug(f"rsync cmd: rsync {' '.join(rsync_args)}")
+        result = shell("rsync", rsync_args, timeout=cmd_timeout)
+        if result.returncode is not None and result.returncode == 0:
+            log.debug(f"rsync {self.source} -> {destination} successful.")
+            # we have current data in "current", now we need to link it as
+            # a valid timestamped dir
+            b_dir = os.path.join(self.snapshots_dir, backup_name)
+            # linking operation can be also very long and be interrupted in the middle
+            # we must avoid having a dir that seems like a valid backup, even when
+            # it might be just partially linked
+            temp_dir = b_dir + ".tmp"
+            result = shell("cp", ["-al", destination, temp_dir], timeout=cmd_timeout)
+            if result.returncode is not None and result.returncode == 0:
+                log.debug(f"Successfully linked {self.source} -> {temp_dir}")
+            else:
+                msg = f"Failed to copy {destination} to {temp_dir}."
+                log.error(result.stderr)
+                log.critical(msg)
+                raise RuntimeError(msg)
+            try:
+                os.rename(temp_dir, b_dir)
+                log.info(f"Successfully snapped {self.source} -> {b_dir}")
+            except OSError as e:
+                log.critical(
+                    f"Unexpected error when renaming {temp_dir} to {b_dir}: {e}"
+                )
+                raise RuntimeError(e)
+
+        else:
+            log.error(
+                f"Error detected while syncing. Dumping error output: {result.stderr}"
+            )
+            msg = f"Failed to rsync {self.source} -> {destination}"
+            log.critical(msg)
+            raise RuntimeError(msg)
 
     def delete_backup(self, backup: Backup) -> None:
-        return super().delete_backup(backup)
+        full_path = os.path.join(self.snapshots_dir, backup.name)
+        log.info(f"Deleting backup {backup.name} ({full_path})")
+        try:
+            shutil.rmtree(full_path)
+            log.info(f"Successfully deleted {backup.name} ({full_path})")
+        except OSError as e:
+            msg = f"Failed to remove {full_path}: {e}"
+            log.error(msg)
+            raise RuntimeError(msg)
+
+    def __str__(self) -> str:
+        return f"{self.__class__.__name__}({self.label}:{self.source})"
+
+
+BACKUP_MODULES.append(RsyncSnapshot)
 
 
 class RetentionRunResult:
@@ -461,7 +549,7 @@ def shell(cmd: str, args: list[str] | None = None, timeout=60) -> ShellCallResul
     """
     executes a shell command and terminates it at latest in timeout seconds
     """
-    log.debug(f"Runnning cmd:{cmd} args:{args} ; timeout={timeout}s")
+    log.debug(f"Runnning cmd:{cmd} args:{args}; timeout={timeout}s")
     stdout = ""
     stderr = ""
     returncode = None
@@ -505,7 +593,7 @@ def parse_config(config: str) -> list[BackupModule]:
     with open(config, "rb") as fd:
         data = tomllib.load(fd)
     log.debug(f"Config data: {data}")
-    log.debug(f"Available modules: {BACKUP_MODULES}")
+    log.debug(f"Available modules: {[cls.__name__ for cls in BACKUP_MODULES]}")
     instances = []
     for section in data.keys():
         if "module" not in data[section]:
@@ -520,6 +608,9 @@ def parse_config(config: str) -> list[BackupModule]:
                     instances.append(
                         module.parse_from_toml(data[section], label=section)
                     )
+                    break
+            else:
+                log.error(f"Unsupported module in {config}: {requested_module}")
         except Exception as e:
             log.error(f"Error while parsing '{config}' section '{section}': {e}")
             raise
@@ -661,6 +752,10 @@ def main():
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
                 log.error(f"Invalid config {config}: {e}")
                 error_exit = True
+        if len(instances) == 0:
+            log.error("No valid configuration found.")
+            sys.exit(1)
+
         backups = []
 
         handler = command_handlers.get(args.command)
