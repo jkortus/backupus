@@ -594,7 +594,7 @@ def main():
                         )
                     print(f"{instance} requires new backup. Executing...")
                     instance.create_fresh_backup()
-                    print(f"Backup created.")
+                    print(f"{instance} Backup created.")
                 else:
                     print(
                         f"{instance} does not require new backup yet. Another one needed in (hh:mm:ss) {timedelta(seconds=int(result.seconds_to_new_backup))}"
