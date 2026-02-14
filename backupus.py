@@ -534,7 +534,12 @@ def get_parser(commands: list[str]):
         prog="Backupus", description="Automatic backup tool"
     )
     parser.add_argument(
-        "--config", help="Configuration file in TOML format", required=True
+        "--config", help="Configuration file in TOML format", required=False
+    )
+    parser.add_argument(
+        "--config-dir",
+        help="Directory with multiple config files in TOML format",
+        required=False,
     )
     parser.add_argument(
         "--debug", help="Debug output", action="store_true", default=False
@@ -631,9 +636,31 @@ def main():
     args = parser.parse_args()
     if args.debug:
         log.setLevel(logging.DEBUG)
+    if args.config is None and args.config_dir is None:
+        log.error("At least one of config or config-dir must be specified.")
+        sys.exit(1)
     error_exit = False
     try:
-        instances = parse_config(args.config)
+        configs = []
+        instances = []
+        if args.config:
+            configs.append(args.config)
+        if args.config_dir:
+            configs.extend(
+                [
+                    os.path.join(args.config_dir, _.name)
+                    for _ in os.scandir(args.config_dir)
+                    if _.is_file() and _.name.endswith(".toml")
+                ]
+            )
+        log.debug(f"Configs: {configs}")
+        for config in configs:
+            try:
+                instances.extend(parse_config(config))
+            except Exception as e:
+                log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
+                log.error(f"Invalid config {config}: {e}")
+                error_exit = True
         backups = []
 
         handler = command_handlers.get(args.command)
@@ -647,7 +674,9 @@ def main():
         log.error(f"ERROR: {e}")
 
     if error_exit:
-        log.error("Errors were encountered while processing.")
+        log.error(
+            "Errors were encountered while processing! Please check the output above."
+        )
         sys.exit(2)
     # for backup in instance.get_current_backups():
     #    log.debug(f"Backup: {backup.name}")
