@@ -3,4 +3,4 @@ Description=Backupus
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/backupus --config-dir /etc/backupus.d new
+ExecStart=/usr/bin/backupus --config-dir /etc/backupus.d new-and-purge

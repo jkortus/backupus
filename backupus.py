@@ -717,11 +717,16 @@ def main():
 
         print("Finished.")
 
+    def new_and_purge():
+        new_backup()
+        purge()
+
     command_handlers = {
         "show": show,
         "new": new_backup,
         "force-new": new_backup_forced,
         "purge": purge,
+        "new-and-purge": new_and_purge,
     }
     parser = get_parser(commands=list(command_handlers.keys()))
     args = parser.parse_args()
