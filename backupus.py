@@ -213,6 +213,7 @@ class BackupModule:
                 if not buffer:
                     log.debug(f"{ret_rule} - {backup.name} accepted as start")
                     buffer.append(backup)
+                    continue
                 # if we have item in the buffer we look for >=age distance from
                 # the last item in the buffer
                 time_diff = (backup.timestamp - buffer[-1].timestamp).total_seconds()
@@ -694,7 +695,7 @@ def main():
                     new_date = datetime.now().replace(microsecond=0) + delta
                     print(
                         f"New backup due in (hh:mm:ss): {delta}. "
-                        f"Scheduled time: {new_date}"
+                        f"Scheduled local time: {new_date}"
                     )
             except Exception as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
