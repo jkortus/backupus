@@ -1,0 +1,26 @@
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ['ALL']
+ignore = [
+    'D400', # missing trailing period
+    'D415', # missing terminal periods (in docstrings)
+    'ANN204', # missing-return-type-special-method
+    'D107', # undocumented-public-init
+    'D401', # non-imperative-mood
+    'D403', # first-word-uncapitalized (docstrings)
+    'D212', # start docstring at 2nd line is ok
+    'EM102', # f-string-in-exception
+    'TRY003', # raising exceptions with variable in the message
+    'PIE790', # unnecessary pass statements, I like them there showing the intention
+    'G004', # logging-f-string
+    'COM812', # missing trailing comma (too many false alerts)
+    'UP017', # timezone.utc instead of datetime.UTC shortcut
+    'D105', # no docs required for magic methods like __str__
+    'D205', # allows multi-line docstrings instead of header + desc
+    'EM101', # allows raise ValueError("string")
+    'SIM105', # allow try-except-pass instead of contextlib.suppress
+    'PTH102', 'PTH104', 'PTH108','PTH110', 'PTH112','PTH116','PTH118', 'PTH119', 'PTH123', 'PTH211', # allow os.path and similar instead of Path.*
+]

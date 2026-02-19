@@ -18,7 +18,10 @@ from copy import copy
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import PurePath
-from typing import Self, get_type_hints
+from typing import TYPE_CHECKING, Any, Self, get_type_hints
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # pylint: disable=logging-fstring-interpolation
 # pylint: disable=unnecessary-pass
@@ -40,13 +43,13 @@ log.setLevel(logging.ERROR)
 TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 
 
-def enforce_types(func):
+def enforce_types(func: Callable[..., Any]) -> None:
     """helper function to enforce types at runtime"""
     sig = inspect.signature(func)
     type_hints = get_type_hints(func)
 
     @wraps(func)
-    def wrapper(*args, **kwargs):
+    def wrapper(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401, allow Any
         bound = sig.bind(*args, **kwargs)
         bound.apply_defaults()
 
@@ -66,6 +69,7 @@ def enforce_types(func):
 class RetentionRule:
     """
     Class describing retention scheme
+
     min_age: (int) minimum seconds between two backups (daily = 86400)
     count: (int>0) maximum instances of backups of this class
            3 = now, and 2 old backups. Older will be purged.
@@ -77,7 +81,7 @@ class RetentionRule:
         assert_types = [("count", int)]
         for param, req_type in assert_types:
             if not isinstance(locals()[param], req_type):
-                raise ValueError(
+                raise TypeError(
                     f"parameter {param}={locals()[param]} type mismatch "
                     f"(required:{req_type} actual:{type(locals()[param])}"
                 )
@@ -97,7 +101,7 @@ class RetentionRule:
         self.count = count
 
     @classmethod
-    def parse_age_string(cls, age_str: str | int):
+    def parse_age_string(cls, age_str: str | int) -> int:
         """parses string like "1M3d2h 1s" to an seconds int"""
         age_str = str(age_str)
         age_str = age_str.replace(" ", "")  # ignore spaces
@@ -114,7 +118,7 @@ class RetentionRule:
         try:
             # case where the string is just a number, treat it as seconds
             seconds = int(age_str)
-            return seconds
+            return seconds  # noqa: TRY300, RET504, return here is ok
         except ValueError:
             pass
         remainder = age_str
@@ -129,7 +133,7 @@ class RetentionRule:
                     f"Invalid age '{age_str}. Cannot convert '{split[0]}' to a number"
                     f" when parsing '{mark[0]}' component."
                 )
-                log.error(msg)
+                log.exception(msg)
                 raise ValueError(msg) from e
             remainder = split[1]
         if remainder != "":
@@ -150,7 +154,7 @@ class BackupModule:
     backup module and shared logic
     """
 
-    def __init__(self, ret_rules: list[RetentionRule], label=""):
+    def __init__(self, ret_rules: list[RetentionRule], label: str = ""):
         self.ret_rules = ret_rules
         self.label = label
 
@@ -181,7 +185,7 @@ class BackupModule:
         """
         pass
 
-    def retention_process(self):
+    def retention_process(self) -> RetentionRunResult:  # noqa: C901, PLR0912 complex ok
         """
         Processes list of backups and determines which ones to keep and if a new one is needed
         :param ret_rules: list of `Retention` class retention rules
@@ -261,26 +265,23 @@ class BackupModule:
                 seconds_to_new_backup = (time_of_new_backup - now).total_seconds()
             log.info(msg)
 
-        result = RetentionRunResult(
+        return RetentionRunResult(
             backups_to_delete=backups_to_delete,
             backups_to_keep=backups_to_keep,
             mapping=backup_map,
             seconds_to_new_backup=seconds_to_new_backup,
         )
-        return result
 
     @classmethod
     def parse_from_toml(cls, toml: dict, label: str = "") -> Self:
-        """
-        Loads an instance of this class based on toml_string variables
-        """
+        """Loads an instance of this class based on toml_string variables"""
         log.debug(f"Parsing config: {toml}")
         raw_ret_rules = toml.get("ret_rules")
         ret_rules = []  # proper objects
         if raw_ret_rules is None:
             raise ValueError("Missing 'ret_rules' key in config.")
         if not isinstance(raw_ret_rules, list):
-            raise ValueError("ret_rules must be a list")
+            raise TypeError("ret_rules must be a list")
         for rule in raw_ret_rules:
             log.debug(f"RetentionRule({rule=})")
             ret_rules.append(RetentionRule(**rule))
@@ -311,11 +312,11 @@ class Backup:
             )
         self.name = name
         if not isinstance(timestamp, datetime):
-            raise ValueError(f"Invalid timestamp: {timestamp}")
+            raise TypeError(f"Invalid timestamp: {timestamp}")
         self.timestamp = timestamp
         self.owner = owner
 
-    def delete(self):
+    def delete(self) -> None:
         """deletes a backup represented by this instance"""
         self.owner.delete_backup(self)
 
@@ -326,11 +327,14 @@ class Backup:
 class BTRFSSnapshot(BackupModule):
     """Module for taking snapshots of a BTRFS volume"""
 
+    BTRFS_SUBVOL_ID = 256  # inode number of a btrfs subvol
+
     def __init__(
         self,
         volume: str,
         snapshots_dir: str,
         ret_rules: list[RetentionRule],
+        *,
         read_only: bool = True,
         label: str = "",
     ):
@@ -341,6 +345,7 @@ class BTRFSSnapshot(BackupModule):
         self.read_only = read_only
 
     def create_fresh_backup(self) -> None:
+        """Creates a fresh backup"""
         backup_name = timestamp_to_name()
         destination = os.path.join(self.snapshots_dir, backup_name)
         if not os.path.exists(self.snapshots_dir):
@@ -359,6 +364,7 @@ class BTRFSSnapshot(BackupModule):
         raise RuntimeError(msg)
 
     def get_current_backups(self) -> list[Backup]:
+        """Returns a sorted list of Backup objects, latest last"""
         log.debug(f"Scanning for backups in {self.snapshots_dir}")
         backups = []
         if not os.path.isdir(self.snapshots_dir):
@@ -372,10 +378,10 @@ class BTRFSSnapshot(BackupModule):
             # The snaps acts as a mounted volume on that dir.
             inode = os.stat(snap.path).st_ino
             basename = os.path.basename(snap.path)
-            if inode != 256:
+            if inode != self.BTRFS_SUBVOL_ID:
                 log.error(
                     f"Non-snapshot directory found in among snapshots "
-                    f"(inode {inode} != 256), ignoring: {snap.path}"
+                    f"(inode {inode} != {self.BTRFS_SUBVOL_ID}, ignoring: {snap.path}"
                 )
                 continue
             try:
@@ -388,6 +394,7 @@ class BTRFSSnapshot(BackupModule):
         return backups
 
     def delete_backup(self, backup: Backup) -> None:
+        """Deletes a backup"""
         log.info(f"Deleting backup {backup.name}")
         result = shell(
             "btrfs", ["subvol", "delete", os.path.join(self.snapshots_dir, backup.name)]
@@ -429,7 +436,7 @@ BACKUP_MODULES.append(BTRFSSnapshot)
 class RsyncSnapshot(BackupModule):
     """Module for taking snapshots of a filesystem structure using rsync"""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913, many args is ok
         self,
         ret_rules: list[RetentionRule],
         source: str,
@@ -461,6 +468,7 @@ class RsyncSnapshot(BackupModule):
         self.extra_args = extra_args
 
     def get_current_backups(self) -> list[Backup]:
+        """Returns a sorted list of Backup objects, latest last"""
         log.debug(f"Scanning for backups in {self.snapshots_dir}")
         backups = []
         if not os.path.exists(self.snapshots_dir):
@@ -478,6 +486,7 @@ class RsyncSnapshot(BackupModule):
         return backups
 
     def create_fresh_backup(self) -> None:
+        """Creates a fresh backup"""
         backup_name = timestamp_to_name()
         destination = os.path.join(self.snapshots_dir, "current")
         cmd_timeout = 60 * 60  # 1hr timeout
@@ -531,6 +540,7 @@ class RsyncSnapshot(BackupModule):
             raise RuntimeError(msg)
 
     def delete_backup(self, backup: Backup) -> None:
+        """Deletes a backup"""
         full_path = os.path.join(self.snapshots_dir, backup.name)
         log.info(f"Deleting backup {backup.name} ({full_path})")
         try:
@@ -538,7 +548,7 @@ class RsyncSnapshot(BackupModule):
             log.info(f"Successfully deleted {backup.name} ({full_path})")
         except OSError as e:
             msg = f"Failed to remove {full_path}: {e}"
-            log.error(msg)
+            log.exception(msg)
             raise RuntimeError(msg) from e
 
     def __str__(self) -> str:
@@ -600,25 +610,26 @@ class ShellCallResult:
 
     def debug_dump(self) -> str:
         """dumps local variables and returns them as string, used only during debugging"""
-        dump_str = (
+        return (
             f"cmd: {self.cmd}\nargs: {self.args}\n "
             f"returncode: {self.returncode}\nstdout:{self.stdout}\n stderr{self.stderr}"
         )
-        return dump_str
 
 
-def timestamp_from_name(name: str):
+def timestamp_from_name(name: str) -> datetime:
     """
     creates a timestamp from filename. The filename is expected to conform to
     TIMESTAMP_TEMPLATE
     """
     # get datetime from string
-    timestamp = datetime.strptime(name, TIMESTAMP_TEMPLATE)
+    timestamp = datetime.strptime(  # noqa: DTZ007 - fixed below
+        name, TIMESTAMP_TEMPLATE
+    )
     timestamp = timestamp.replace(tzinfo=timezone.utc)
-    return timestamp
+    return timestamp  # noqa: RET504
 
 
-def timestamp_to_name(dtime: datetime | None = None):
+def timestamp_to_name(dtime: datetime | None = None) -> str:
     """
     Takes a timestamp (defaults to now) and converts it to a string
     using TIMESTAMP_TEMPLATE.
@@ -633,10 +644,10 @@ def timestamp_to_name(dtime: datetime | None = None):
     return timestamp
 
 
-def shell(cmd: str, args: list[str] | None = None, timeout=60) -> ShellCallResult:
-    """
-    executes a shell command and terminates it at latest in timeout seconds
-    """
+def shell(
+    cmd: str, args: list[str] | None = None, timeout: int = 60
+) -> ShellCallResult:
+    """executes a shell command and terminates it at latest in timeout seconds"""
     log.debug(f"Runnning cmd:{cmd} args:{args}; timeout={timeout}s")
     stdout = ""
     stderr = ""
@@ -644,7 +655,7 @@ def shell(cmd: str, args: list[str] | None = None, timeout=60) -> ShellCallResul
     if args is None:
         args = []
     try:
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603, untrusted input ok
             [cmd, *args], timeout=timeout, capture_output=True, text=True, check=False
         )
         log.debug(f"Command finished. EC={result.returncode}")
@@ -655,13 +666,11 @@ def shell(cmd: str, args: list[str] | None = None, timeout=60) -> ShellCallResul
         returncode = result.returncode
     except subprocess.TimeoutExpired:
         log.critical(f"Command failed (timeout expired): {cmd} {args}")
-    except Exception as e:  # pylint: disable=broad-exception-caught
+    except Exception as e:  # pylint: disable=broad-exception-caught, # noqa: BLE001
         log.critical(f"Unexpected exception {e.__class__} while running command: {e}")
-    result = ShellCallResult(
+    return ShellCallResult(
         stderr=stderr, stdout=stdout, returncode=returncode, cmd=cmd, args=args
     )
-
-    return result
 
 
 def parse_config(config: str) -> list[BackupModule]:
@@ -675,7 +684,7 @@ def parse_config(config: str) -> list[BackupModule]:
     log.debug(f"Config data: {data}")
     log.debug(f"Available modules: {[cls.__name__ for cls in BACKUP_MODULES]}")
     instances = []
-    for section in data.keys():
+    for section in data:
         if "module" not in data[section]:
             raise ValueError(f"'module' key is mandatory in {section}")
         requested_module = data[section]["module"]
@@ -691,16 +700,13 @@ def parse_config(config: str) -> list[BackupModule]:
                     break
             else:
                 log.error(f"Unsupported module in {config}: {requested_module}")
-        except Exception as e:
-            log.error(f"Error while parsing '{config}' section '{section}': {e}")
+        except Exception:
+            log.exception(f"Error while parsing '{config}' section '{section}'")
             raise
     return instances
 
 
-# populate("./tmp")
-
-
-def get_parser(commands: list[str]):
+def get_parser(commands: list[str]) -> argparse.ArgumentParser:
     """returns a config parser for command line calls"""
     parser = argparse.ArgumentParser(
         prog="Backupus", description="Automatic backup tool"
@@ -732,10 +738,11 @@ def get_parser(commands: list[str]):
     return parser
 
 
-def main():
+# ruff: disable[T201]
+def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
     """main function for command line call"""
 
-    def show():
+    def show() -> None:
         nonlocal error_exit
         for instance in instances:
             try:
@@ -745,27 +752,33 @@ def main():
                     print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
                 if result.seconds_to_new_backup < 0:
                     delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
-                    new_date = datetime.now().replace(microsecond=0) - delta
+                    new_date = (
+                        datetime.now().astimezone().replace(microsecond=0) - delta
+                    )
                     print(
                         f"New backup OVERDUE by (hh:mm:ss) {delta} "
                         f"(scheduled at {new_date}). Backup NOW!"
                     )
                 else:
                     delta = timedelta(seconds=int(result.seconds_to_new_backup))
-                    new_date = datetime.now().replace(microsecond=0) + delta
+                    new_date = (
+                        datetime.now().astimezone().replace(microsecond=0) + delta
+                    )
                     print(
                         f"New backup due in (hh:mm:ss): {delta}. "
                         f"Scheduled local time: {new_date}"
                     )
-            except Exception as e:  # pylint: disable=broad-exception-caught
+            except (
+                Exception  # noqa: BLE001
+            ) as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                log.error(f"ERROR: {e}")
+                log.error(f"ERROR: {e}")  # noqa: TRY400
                 error_exit = True
 
-    def new_backup_forced():
+    def new_backup_forced() -> None:
         return new_backup(force=True)
 
-    def new_backup(force=False):
+    def new_backup(*, force: bool = False) -> None:
         nonlocal error_exit
         for instance in instances:
             try:
@@ -786,12 +799,14 @@ def main():
                         f"Another one needed in (hh:mm:ss) "
                         f"{timedelta(seconds=int(result.seconds_to_new_backup))}"
                     )
-            except Exception as e:  # pylint: disable=broad-exception-caught
+            except (
+                Exception  # noqa: BLE001
+            ) as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                log.error(f"ERROR: {e}")
+                log.error(f"ERROR: {e}")  # noqa: TRY400
                 error_exit = True
 
-    def purge():
+    def purge() -> None:
         nonlocal error_exit
         print("Purging old backups...")
         for instance in instances:
@@ -802,18 +817,22 @@ def main():
                     print(f"\tdeleting {backup}")
                     try:
                         backup.delete()
-                    except Exception as e:  # pylint: disable=broad-exception-caught
+                    except (
+                        Exception  # noqa: BLE001
+                    ) as e:  # pylint: disable=broad-exception-caught
                         print(f"Error while deleting {backup}: {e}.")
                 if not args.no_mark_latest:
                     instance.mark_latest()
-            except Exception as e:  # pylint: disable=broad-exception-caught
+            except (
+                Exception  # noqa: BLE001
+            ) as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                log.error(f"ERROR: {e}")
+                log.error(f"ERROR: {e}")  # noqa: TRY400
                 error_exit = True
 
         print("Finished.")
 
-    def new_and_purge():
+    def new_and_purge() -> None:
         new_backup()
         purge()
 
@@ -849,9 +868,11 @@ def main():
         for config in configs:
             try:
                 instances.extend(parse_config(config))
-            except Exception as e:  # pylint: disable=broad-exception-caught
+            except (
+                Exception  # noqa: BLE001
+            ) as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                log.error(f"Invalid config {config}: {e}")
+                log.error(f"Invalid config {config}: {e}")  # noqa: TRY400
                 error_exit = True
         if len(instances) == 0:
             log.error("No valid configuration found.")
@@ -863,18 +884,18 @@ def main():
             sys.exit(1)
         handler()
 
-    except Exception as e:  # pylint: disable=broad-exception-caught
+    except Exception as e:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-        log.error(f"ERROR: {e}")
+        log.error(f"ERROR: {e}")  # noqa: TRY400
 
     if error_exit:
         log.error(
             "Errors were encountered while processing! Please check the output above."
         )
         sys.exit(2)
-    # for backup in instance.get_current_backups():
-    #    log.debug(f"Backup: {backup.name}")
 
+
+# ruff: enable[T201] // main
 
 if __name__ == "__main__":
     main()
