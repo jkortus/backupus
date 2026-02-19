@@ -167,7 +167,7 @@ class BackupModule:
     def get_current_backups(self) -> list[Backup]:
         """
         Returns a list of Backup objects representing backups this
-        module is aware of. This list is not guaranteed to be sorted!
+        module is aware of. This list must be sorted by timestamp, latest last.
         """
         pass
 
@@ -383,6 +383,7 @@ class BTRFSSnapshot(BackupModule):
                 log.debug(f"Ignoring unparsable directory: {snap.path}")
                 continue
             backups.append(Backup(basename, timestamp, self))
+        backups.sort(key=lambda x: x.timestamp)
         return backups
 
     def delete_backup(self, backup: Backup) -> None:
@@ -449,6 +450,7 @@ class RsyncSnapshot(BackupModule):
                 log.debug(f"Ignoring timestamp non-conforming dir: {entry}")
                 continue
             backups.append(Backup(entry, timestamp, self))
+        backups.sort(key=lambda x: x.timestamp)
         return backups
 
     def create_fresh_backup(self) -> None:

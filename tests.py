@@ -20,7 +20,7 @@ class Dummy(BackupModule):
         self.backups = []
 
     def get_current_backups(self) -> list[Backup]:
-        return self.backups
+        return sorted(self.backups, key=lambda x: x.timestamp)
 
     def create_fresh_backup(self) -> None:
         now = datetime.now(timezone.utc)
