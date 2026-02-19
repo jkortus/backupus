@@ -305,6 +305,10 @@ class BackupModule:
         log.debug("Config parse successful.")
         return instance
 
+    def mark_latest(self) -> None:
+        """Creates a symlink to latest backup"""
+        log.warning(f"{self.__class__.__name__} does not implement mark_latests!")
+
 
 class Backup:
     """Representation of a backup instance (folder, snapshot,...)"""
@@ -407,6 +411,25 @@ class BTRFSSnapshot(BackupModule):
 
     def __str__(self) -> str:
         return f"{self.__class__.__name__}({self.label}:{self.volume})"
+
+    def mark_latest(self) -> None:
+        """marks the latest available backup with a symlink"""
+        log.info("Updating latest marker")
+        try:
+            latest = self.get_current_backups()[-1]
+        except IndexError:
+            return  # no backups present
+        latest_mark = "latest"
+        src = os.path.join(self.snapshots_dir, latest.name)
+        dst = os.path.join(self.snapshots_dir, latest_mark)
+        try:
+            # tmp symlink and os.rename() would be technically better,
+            # but this is good for now
+            os.unlink(dst)
+        except OSError:
+            pass
+        log.info(f"latest -> {src}")
+        os.symlink(src, dst)  # this might raise Exception on failure
 
 
 BACKUP_MODULES.append(BTRFSSnapshot)
@@ -528,6 +551,25 @@ class RsyncSnapshot(BackupModule):
 
     def __str__(self) -> str:
         return f"{self.__class__.__name__}({self.label}:{self.source})"
+
+    def mark_latest(self) -> None:
+        """marks the latest available backup with a symlink"""
+        log.info("Updating latest marker")
+        try:
+            latest = self.get_current_backups()[-1]
+        except IndexError:
+            return  # no backups present
+        latest_mark = "latest"
+        src = os.path.join(self.snapshots_dir, latest.name)
+        dst = os.path.join(self.snapshots_dir, latest_mark)
+        try:
+            # tmp symlink and os.rename() would be technically better,
+            # but this is good for now
+            os.unlink(dst)
+        except OSError:
+            pass
+        log.info(f"latest -> {src}")
+        os.symlink(src, dst)  # this might raise Exception on failure
 
 
 BACKUP_MODULES.append(RsyncSnapshot)
@@ -680,6 +722,13 @@ def get_parser(commands: list[str]):
         required=False,
     )
     parser.add_argument(
+        "--no-mark-latest",
+        help="Disable creation of a 'latest' symlink to latest backup.",
+        required=False,
+        default=False,
+        action="store_true",
+    )
+    parser.add_argument(
         "--debug", help="Debug output", action="store_true", default=False
     )
     parser.add_argument(
@@ -736,6 +785,8 @@ def main():
                         )
                     print(f"{instance} requires new backup. Executing...")
                     instance.create_fresh_backup()
+                    if not args.no_mark_latest:
+                        instance.mark_latest()
                     print(f"{instance} Backup created.")
                 else:
                     print(
@@ -761,6 +812,8 @@ def main():
                         backup.delete()
                     except Exception as e:  # pylint: disable=broad-exception-caught
                         print(f"Error while deleting {backup}: {e}.")
+                if not args.no_mark_latest:
+                    instance.mark_latest()
             except Exception as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
                 log.error(f"ERROR: {e}")
