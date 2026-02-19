@@ -462,6 +462,7 @@ class RsyncSnapshot(BackupModule):
                 "-A",  # preserve ACL
                 "-X",  # preserve extended attrs (like selinux)
                 "--delete",  # delete no longer existing files
+                "--delete-excluded",  # delete no longer wanted files
                 "--max-alloc=10737418240",  # 10GB memory limit to allow millions of files
             ]
         else:
