@@ -40,15 +40,6 @@ log.setLevel(logging.ERROR)
 TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 
 
-class Command:
-    """Class for specifying shell commands"""
-
-    def __init__(self, command, args, time_limit=60):
-        self.command = command
-        self.args = args
-        self.time_limit = time_limit
-
-
 def enforce_types(func):
     """helper function to enforce types at runtime"""
     sig = inspect.signature(func)
