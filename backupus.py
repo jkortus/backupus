@@ -348,7 +348,13 @@ class BTRFSSnapshot(BackupModule):
     def create_fresh_backup(self) -> None:
         backup_name = timestamp_to_name()
         destination = os.path.join(self.snapshots_dir, backup_name)
-        os.makedirs(self.snapshots_dir, exist_ok=True)
+        if not os.path.exists(self.snapshots_dir):
+            msg = (
+                f"Directory {self.snapshots_dir} does not exist! "
+                f"Create it manually before attempting to run a backup."
+            )
+            log.critical(msg)
+            raise RuntimeError(msg)
         result = shell("btrfs", ["subvol", "snapshot", "-r", self.volume, destination])
         if result.returncode is not None and result.returncode == 0:
             log.info(f"Created snapshot of {self.volume} as {destination}")
@@ -441,8 +447,11 @@ class RsyncSnapshot(BackupModule):
 
     def get_current_backups(self) -> list[Backup]:
         log.debug(f"Scanning for backups in {self.snapshots_dir}")
-        dirs = [_.name for _ in os.scandir(self.snapshots_dir) if _.is_dir()]
         backups = []
+        if not os.path.exists(self.snapshots_dir):
+            log.error(f"Directory {self.snapshots_dir} does not exist.")
+            return backups
+        dirs = [_.name for _ in os.scandir(self.snapshots_dir) if _.is_dir()]
         for entry in dirs:
             try:
                 timestamp = timestamp_from_name(entry)
@@ -457,7 +466,15 @@ class RsyncSnapshot(BackupModule):
         backup_name = timestamp_to_name()
         destination = os.path.join(self.snapshots_dir, "current")
         cmd_timeout = 60 * 60  # 1hr timeout
-        os.makedirs(destination, exist_ok=True)
+        if not os.path.exists(self.snapshots_dir):
+            msg = (
+                f"Directory {self.snapshots_dir} does not exist! "
+                f"Create it manually before attempting to run a backup."
+            )
+            log.critical(msg)
+            raise RuntimeError(msg)
+        if not os.path.exists(destination):
+            os.mkdir(destination)
         rsync_args = [*self.args]
         if self.extra_args is not None:
             rsync_args.extend(self.extra_args)
