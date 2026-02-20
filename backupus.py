@@ -727,6 +727,14 @@ def get_parser(commands: list[str]) -> argparse.ArgumentParser:
         action="store_true",
     )
     parser.add_argument(
+        "-v",
+        "--verbose",
+        help="Verbose output",
+        required=False,
+        default=False,
+        action="store_true",
+    )
+    parser.add_argument(
         "--debug", help="Debug output", action="store_true", default=False
     )
     parser.add_argument(
@@ -736,6 +744,11 @@ def get_parser(commands: list[str]) -> argparse.ArgumentParser:
     )
 
     return parser
+
+
+def err_print(msg: str) -> None:
+    """Prints to std.err"""
+    print(msg, file=sys.stderr)  # noqa: T201
 
 
 # ruff: disable[T201]
@@ -772,7 +785,7 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
                 Exception  # noqa: BLE001
             ) as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                log.error(f"ERROR: {e}")  # noqa: TRY400
+                err_print(f"ERROR: {e}")
                 error_exit = True
 
     def new_backup_forced() -> None:
@@ -780,6 +793,7 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
 
     def new_backup(*, force: bool = False) -> None:
         nonlocal error_exit
+        print(f"Checking the need of new backups in {len(instances)} configurations...")
         for instance in instances:
             try:
                 result = instance.retention_process()
@@ -794,7 +808,7 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
                         instance.mark_latest()
                     print(f"{instance} Backup created.")
                 else:
-                    print(
+                    args.verbose and print(
                         f"{instance} does not require new backup yet. "
                         f"Another one needed in (hh:mm:ss) "
                         f"{timedelta(seconds=int(result.seconds_to_new_backup))}"
@@ -803,8 +817,9 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
                 Exception  # noqa: BLE001
             ) as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                log.error(f"ERROR: {e}")  # noqa: TRY400
+                err_print(f"ERROR: {e}")
                 error_exit = True
+        print("New backups processing finished.")
 
     def purge() -> None:
         nonlocal error_exit
@@ -812,24 +827,23 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
         for instance in instances:
             try:
                 result = instance.retention_process()
-                print(f"{instance}:")
-                for backup in result.backups_to_delete:
+                for nr, backup in enumerate(result.backups_to_delete):
+                    nr == 0 and print(f"{instance}:")
                     print(f"\tdeleting {backup}")
                     try:
                         backup.delete()
                     except (
                         Exception  # noqa: BLE001
                     ) as e:  # pylint: disable=broad-exception-caught
-                        print(f"Error while deleting {backup}: {e}.")
+                        err_print(f"Error while deleting {backup}: {e}.")
                 if not args.no_mark_latest:
                     instance.mark_latest()
             except (
                 Exception  # noqa: BLE001
             ) as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                log.error(f"ERROR: {e}")  # noqa: TRY400
+                err_print(f"ERROR: {e}")
                 error_exit = True
-
         print("Finished.")
 
     def new_and_purge() -> None:
@@ -848,7 +862,7 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
     if args.debug:
         log.setLevel(logging.DEBUG)
     if args.config is None and args.config_dir is None:
-        log.error("At least one of config or config-dir must be specified.")
+        err_print("At least one of config or config-dir must be specified.")
         sys.exit(1)
     error_exit = False
     try:
@@ -872,24 +886,24 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
                 Exception  # noqa: BLE001
             ) as e:  # pylint: disable=broad-exception-caught
                 log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                log.error(f"Invalid config {config}: {e}")  # noqa: TRY400
+                err_print(f"Invalid config {config}: {e}")
                 error_exit = True
         if len(instances) == 0:
-            log.error("No valid configuration found.")
+            err_print("No valid configuration found.")
             sys.exit(1)
 
         handler = command_handlers.get(args.command)
         if handler is None:
-            print(f"Unknown command: {args.command}", file=sys.stderr)
+            err_print(f"Unknown command: {args.command}")
             sys.exit(1)
         handler()
 
     except Exception as e:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-        log.error(f"ERROR: {e}")  # noqa: TRY400
+        err_print(f"ERROR: {e}")
 
     if error_exit:
-        log.error(
+        err_print(
             "Errors were encountered while processing! Please check the output above."
         )
         sys.exit(2)
