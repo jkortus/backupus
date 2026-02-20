@@ -154,9 +154,14 @@ class BackupModule:
     backup module and shared logic
     """
 
-    def __init__(self, ret_rules: list[RetentionRule], label: str = ""):
+    def __init__(
+        self, ret_rules: list[RetentionRule], label: str = "", timeout: int = 60 * 60
+    ):
         self.ret_rules = ret_rules
         self.label = label
+        if not isinstance(timeout, int):
+            raise TypeError(f"Invalid timeout type: {timeout}")
+        self.timeout = timeout
 
     @abstractmethod
     def get_current_backups(self) -> list[Backup]:
@@ -292,6 +297,10 @@ class BackupModule:
         except KeyError:
             pass
         instance_args["label"] = label
+        # allow parsing of timeout as string like "3h 30m"
+        instance_args["timeout"] = RetentionRule.parse_age_string(
+            instance_args["timeout"]
+        )
         log.debug(f"{cls.__name__}({instance_args=})")
         instance = cls(ret_rules=ret_rules, **instance_args)
         log.debug("Config parse successful.")
@@ -329,7 +338,7 @@ class BTRFSSnapshot(BackupModule):
 
     BTRFS_SUBVOL_ID = 256  # inode number of a btrfs subvol
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         volume: str,
         snapshots_dir: str,
@@ -337,8 +346,9 @@ class BTRFSSnapshot(BackupModule):
         *,
         read_only: bool = True,
         label: str = "",
+        timeout: int = 60,
     ):
-        super().__init__(ret_rules=ret_rules, label=label)
+        super().__init__(ret_rules=ret_rules, label=label, timeout=timeout)
         self.volume = volume
         self.snapshots_dir = snapshots_dir
         self.ret_rules = ret_rules
@@ -355,7 +365,11 @@ class BTRFSSnapshot(BackupModule):
             )
             log.critical(msg)
             raise RuntimeError(msg)
-        result = shell("btrfs", ["subvol", "snapshot", "-r", self.volume, destination])
+        result = shell(
+            "btrfs",
+            ["subvol", "snapshot", "-r", self.volume, destination],
+            timeout=self.timeout,
+        )
         if result.returncode is not None and result.returncode == 0:
             log.info(f"Created snapshot of {self.volume} as {destination}")
             return
@@ -397,7 +411,9 @@ class BTRFSSnapshot(BackupModule):
         """Deletes a backup"""
         log.info(f"Deleting backup {backup.name}")
         result = shell(
-            "btrfs", ["subvol", "delete", os.path.join(self.snapshots_dir, backup.name)]
+            "btrfs",
+            ["subvol", "delete", os.path.join(self.snapshots_dir, backup.name)],
+            timeout=self.timeout,
         )
         if result.returncode is not None and result.returncode == 0:
             log.info(f"Backup {backup.name} deleted.")
@@ -441,11 +457,13 @@ class RsyncSnapshot(BackupModule):
         ret_rules: list[RetentionRule],
         source: str,
         snapshots_dir: str,
+        *,
         label: str = "",
         args: list[str] | None = None,
         extra_args: list[str] | None = None,
+        timeout: int = 60 * 10,
     ):
-        super().__init__(ret_rules=ret_rules, label=label)
+        super().__init__(ret_rules=ret_rules, label=label, timeout=timeout)
         self.source = source
         # make sure we have "/" at the end, so the content of the dir
         # is synced rather than the dir itself
@@ -489,7 +507,6 @@ class RsyncSnapshot(BackupModule):
         """Creates a fresh backup"""
         backup_name = timestamp_to_name()
         destination = os.path.join(self.snapshots_dir, "current")
-        cmd_timeout = 60 * 60  # 1hr timeout
         if not os.path.exists(self.snapshots_dir):
             msg = (
                 f"Directory {self.snapshots_dir} does not exist! "
@@ -504,7 +521,7 @@ class RsyncSnapshot(BackupModule):
             rsync_args.extend(self.extra_args)
         rsync_args.extend([self.source, destination])
         log.debug(f"rsync cmd: rsync {' '.join(rsync_args)}")
-        result = shell("rsync", rsync_args, timeout=cmd_timeout)
+        result = shell("rsync", rsync_args, timeout=self.timeout)
         if result.returncode is not None and result.returncode == 0:
             log.debug(f"rsync {self.source} -> {destination} successful.")
             # we have current data in "current", now we need to link it as
@@ -514,7 +531,7 @@ class RsyncSnapshot(BackupModule):
             # we must avoid having a dir that seems like a valid backup, even when
             # it might be just partially linked
             temp_dir = b_dir + ".tmp"
-            result = shell("cp", ["-al", destination, temp_dir], timeout=cmd_timeout)
+            result = shell("cp", ["-al", destination, temp_dir], timeout=self.timeout)
             if result.returncode is not None and result.returncode == 0:
                 log.debug(f"Successfully linked {self.source} -> {temp_dir}")
             else:

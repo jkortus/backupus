@@ -7,3 +7,4 @@ ret_rules = [
     {name="10sec", min_age=10, count=5 },
     {name="1m", min_age="1m", count=3},
 ]
+timeout="1h"
