@@ -43,7 +43,7 @@ log.setLevel(logging.ERROR)
 TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 
 
-def enforce_types(func: Callable[..., Any]) -> None:
+def enforce_types(func: Callable[..., Any]) -> Any:  # noqa: ANN401, allow Any
     """helper function to enforce types at runtime"""
     sig = inspect.signature(func)
     type_hints = get_type_hints(func)
@@ -161,6 +161,8 @@ class BackupModule:
         self.label = label
         if not isinstance(timeout, int):
             raise TypeError(f"Invalid timeout type: {timeout}")
+        if len(ret_rules) == 0:
+            raise RuntimeError("No retention rules specified.")
         self.timeout = timeout
 
     @abstractmethod
@@ -285,11 +287,15 @@ class BackupModule:
         ret_rules = []  # proper objects
         if raw_ret_rules is None:
             raise ValueError("Missing 'ret_rules' key in config.")
-        if not isinstance(raw_ret_rules, list):
-            raise TypeError("ret_rules must be a list")
+        if not isinstance(raw_ret_rules, list) or len(raw_ret_rules) == 0:
+            raise TypeError("ret_rules must be a non-empty list")
         for rule in raw_ret_rules:
             log.debug(f"RetentionRule({rule=})")
-            ret_rules.append(RetentionRule(**rule))
+            try:
+                ret_rules.append(RetentionRule(**rule))
+            except:
+                log.error(f"Invalid ret rule: {rule}")  # noqa: TRY400
+                raise
         instance_args = copy(toml)
         del instance_args["ret_rules"]  # processed separately
         try:
@@ -298,9 +304,12 @@ class BackupModule:
             pass
         instance_args["label"] = label
         # allow parsing of timeout as string like "3h 30m"
-        instance_args["timeout"] = RetentionRule.parse_age_string(
-            instance_args["timeout"]
-        )
+        try:
+            instance_args["timeout"] = RetentionRule.parse_age_string(
+                instance_args["timeout"]
+            )
+        except KeyError:
+            pass  # timeout not present, not an issue
         log.debug(f"{cls.__name__}({instance_args=})")
         instance = cls(ret_rules=ret_rules, **instance_args)
         log.debug("Config parse successful.")
@@ -338,13 +347,12 @@ class BTRFSSnapshot(BackupModule):
 
     BTRFS_SUBVOL_ID = 256  # inode number of a btrfs subvol
 
-    def __init__(  # noqa: PLR0913
+    def __init__(
         self,
         volume: str,
         snapshots_dir: str,
         ret_rules: list[RetentionRule],
         *,
-        read_only: bool = True,
         label: str = "",
         timeout: int = 60,
     ):
@@ -352,7 +360,6 @@ class BTRFSSnapshot(BackupModule):
         self.volume = volume
         self.snapshots_dir = snapshots_dir
         self.ret_rules = ret_rules
-        self.read_only = read_only
 
     def create_fresh_backup(self) -> None:
         """Creates a fresh backup"""
@@ -716,7 +723,9 @@ def parse_config(config: str) -> list[BackupModule]:
                     )
                     break
             else:
-                log.error(f"Unsupported module in {config}: {requested_module}")
+                err_msg = f"Unsupported module in {config}: {requested_module}"
+                log.error(err_msg)
+                raise RuntimeError(err_msg)  # noqa: TRY301
         except Exception:
             log.exception(f"Error while parsing '{config}' section '{section}'")
             raise
@@ -853,6 +862,7 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
                         Exception  # noqa: BLE001
                     ) as e:  # pylint: disable=broad-exception-caught
                         err_print(f"Error while deleting {backup}: {e}.")
+                        error_exit = True
                 if not args.no_mark_latest:
                     instance.mark_latest()
             except (
@@ -918,6 +928,7 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
     except Exception as e:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
         err_print(f"ERROR: {e}")
+        error_exit = True
 
     if error_exit:
         err_print(
