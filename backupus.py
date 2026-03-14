@@ -41,6 +41,7 @@ log = logging.getLogger("backupus")
 log.setLevel(logging.ERROR)
 
 TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
+DEFAULT_CONFIG_DIR = "/etc/backupus.d"
 
 
 def enforce_types(func: Callable[..., Any]) -> Any:  # noqa: ANN401, allow Any
@@ -888,24 +889,35 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
     args = parser.parse_args()
     if args.debug:
         log.setLevel(logging.DEBUG)
-    if args.config is None and args.config_dir is None:
-        err_print("At least one of config or config-dir must be specified.")
-        sys.exit(1)
     error_exit = False
     try:
         configs = []
         instances = []
         if args.config:
             configs.append(args.config)
-        if args.config_dir:
+        else:
+            if args.config_dir:
+                config_dir = args.config_dir
+            else:
+                log.debug(f"Searching for configuration in {DEFAULT_CONFIG_DIR}")
+                args.verbose and print(
+                    f"Searching for configuration in {DEFAULT_CONFIG_DIR}"
+                )
+                config_dir = DEFAULT_CONFIG_DIR
             configs.extend(
                 [
-                    os.path.join(args.config_dir, _.name)
-                    for _ in os.scandir(args.config_dir)
+                    os.path.join(config_dir, _.name)
+                    for _ in os.scandir(config_dir)
                     if _.is_file() and _.name.endswith(".toml")
                 ]
             )
         log.debug(f"Configs: {configs}")
+        if len(configs) == 0:
+            err_print(
+                "At least one of config or config-dir with config files must be specified."
+            )
+            sys.exit(1)
+
         for config in configs:
             try:
                 instances.extend(parse_config(config))
