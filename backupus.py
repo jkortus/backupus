@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import inspect
+import json
 import logging
 import os
 import shutil
@@ -781,6 +782,34 @@ def err_print(msg: str) -> None:
     print(msg, file=sys.stderr)  # noqa: T201
 
 
+def zabbix_discovery(instances: list[BackupModule]) -> str:
+    """Generates Zabbix discovery data from backups"""
+    data = []
+    used_labels = []
+    for instance in instances:
+        if instance.label in used_labels:
+            raise RuntimeError(f"Duplicit backup label: {instance.label}")
+        data.append({"{#LABEL}": f"{instance.label}", "{#DETAIL}": f"{instance}"})
+        used_labels.append(instance.label)
+    return json.dumps(data, indent=2)
+
+
+def zabbix_monitor(instances: list[BackupModule]) -> str:
+    """Returns zabbix data for monitoring of an single instance"""
+    data = {}
+    for instance in instances:
+        min_interval = min([_.min_age for _ in instance.ret_rules])
+        ret_result = instance.retention_process()
+        if instance.label in data:
+            raise RuntimeError(f"Duplicit backup label: {instance.label}")
+        data[instance.label] = {
+            "min_interval": min_interval,
+            "time_to_next": int(ret_result.seconds_to_new_backup),
+        }
+
+    return json.dumps(data, indent=2)
+
+
 # ruff: disable[T201]
 def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
     """main function for command line call"""
@@ -881,12 +910,20 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
         new_backup()
         purge()
 
+    def print_zabbix_discovery() -> None:
+        print(zabbix_discovery(instances))
+
+    def print_zabbix_monitor() -> None:
+        print(zabbix_monitor(instances))
+
     command_handlers = {
         "show": show,
         "new": new_backup,
         "force-new": new_backup_forced,
         "purge": purge,
         "new-and-purge": new_and_purge,
+        "zabbix-discovery": print_zabbix_discovery,
+        "zabbix-monitor": print_zabbix_monitor,
     }
     parser = get_parser(commands=list(command_handlers.keys()))
     args = parser.parse_args()
