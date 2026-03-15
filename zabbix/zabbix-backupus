@@ -1,0 +1,4 @@
+# sudoers file to support zabbix monitoring operations of backupus
+zabbix      ALL=(root)       NOPASSWD: /usr/bin/backupus zabbix-monitor
+zabbix      ALL=(root)       NOPASSWD: /usr/bin/backupus zabbix-discovery
+

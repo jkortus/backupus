@@ -1,0 +1,85 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: eb7f1c7a94284f6fbeb67adf08a78bec
+      name: backupus
+  templates:
+    - uuid: 40c0cc15a20140fa81e59c83c1e1b0c4
+      template: backupus
+      name: backupus
+      description: 'backupus monitoring template'
+      groups:
+        - name: backupus
+      items:
+        - uuid: 1e8963c14b294dea911cd25fb1315e44
+          name: monitor
+          key: backupus.monitor
+          delay: 10m
+          history: 1d
+          value_type: TEXT
+          trends: '0'
+          description: 'fetches all backupus monitoring data in one query'
+          tags:
+            - tag: backupus
+      discovery_rules:
+        - uuid: c200078ed7fb405894aa33f0c6a6c76c
+          name: 'backupus discovery'
+          key: backupus.discovery
+          delay: 1h
+          lifetime: 14d
+          enabled_lifetime_type: DISABLE_NEVER
+          description: 'backupus discovery'
+          item_prototypes:
+            - uuid: 235bccbfae344d4ebd040a3c17755398
+              name: '{#LABEL} interval'
+              type: DEPENDENT
+              key: 'backupus.interval["{#LABEL}"]'
+              delay: '0'
+              history: 7d
+              trends: '0'
+              units: s
+              description: 'minimal update interval'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$["{#LABEL}"].min_interval'
+              master_item:
+                key: backupus.monitor
+              tags:
+                - tag: backupus
+              trigger_prototypes:
+                - uuid: e5b61885eb4c413097a234b406a1aaff
+                  expression: 'last(/backupus/backupus.interval["{#LABEL}"])<>last(/backupus/backupus.interval["{#LABEL}"], #2)'
+                  name: '{#LABEL} backup interval has changed'
+                  priority: WARNING
+                  description: 'Backup interval has changed. Check if this was intentional.'
+                  manual_close: 'YES'
+                  tags:
+                    - tag: backupus
+            - uuid: ebfcc8be645340efb4b1557baaf450bb
+              name: '{#LABEL} time to next 3'
+              type: DEPENDENT
+              key: 'backupus.time_to_next["{#LABEL}"]'
+              delay: '0'
+              history: 7d
+              value_type: FLOAT
+              trends: '0'
+              units: s
+              description: 'time to next backup'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$["{#LABEL}"].time_to_next'
+              master_item:
+                key: backupus.monitor
+              tags:
+                - tag: backupus
+          trigger_prototypes:
+            - uuid: 98286e66e563427baf81acdafe955fb7
+              expression: 'last(/backupus/backupus.time_to_next["{#LABEL}"])<-2*last(/backupus/backupus.interval["{#LABEL}"])'
+              name: '{#LABEL} backup too old!'
+              opdata: 'overdue by {ITEM.LASTVALUE}'
+              priority: HIGH
+              description: 'Backup not done for more than twice the configured interval'
+              tags:
+                - tag: backupus
