@@ -320,6 +320,9 @@ class BackupModule:
         """Creates a symlink to latest backup"""
         log.warning(f"{self.__class__.__name__} does not implement mark_latests!")
 
+    def __str__(self) -> str:
+        return f"{self.__class__.__name__}({self.label})"
+
 
 class Backup:
     """Representation of a backup instance (folder, snapshot,...)"""
