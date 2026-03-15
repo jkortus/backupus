@@ -57,7 +57,7 @@ zabbix_export:
                   tags:
                     - tag: backupus
             - uuid: ebfcc8be645340efb4b1557baaf450bb
-              name: '{#LABEL} time to next 3'
+              name: '{#LABEL} time to next'
               type: DEPENDENT
               key: 'backupus.time_to_next["{#LABEL}"]'
               delay: '0'
