@@ -157,7 +157,12 @@ class BackupModule:
     """
 
     def __init__(
-        self, ret_rules: list[RetentionRule], label: str = "", timeout: int = 60 * 60
+        self,
+        *,
+        ret_rules: list[RetentionRule],
+        label: str = "",
+        timeout: int = 60 * 60,
+        tags: list[str] | None = None,
     ):
         self.ret_rules = ret_rules
         self.label = label
@@ -166,6 +171,10 @@ class BackupModule:
         if len(ret_rules) == 0:
             raise RuntimeError("No retention rules specified.")
         self.timeout = timeout
+        if tags is not None:
+            self.tags = set(tags)
+        else:
+            self.tags = set()
 
     @abstractmethod
     def get_current_backups(self) -> list[Backup]:
@@ -312,6 +321,11 @@ class BackupModule:
             )
         except KeyError:
             pass  # timeout not present, not an issue
+        # comma separated tags string to list
+        if "tags" in instance_args:
+            instance_args["tags"] = [
+                _.strip() for _ in instance_args["tags"].split(",")
+            ]
         log.debug(f"{cls.__name__}({instance_args=})")
         instance = cls(ret_rules=ret_rules, **instance_args)
         log.debug("Config parse successful.")
@@ -352,16 +366,17 @@ class BTRFSSnapshot(BackupModule):
 
     BTRFS_SUBVOL_ID = 256  # inode number of a btrfs subvol
 
-    def __init__(
+    def __init__(  # noqa: PLR0913, too many args
         self,
+        *,
         volume: str,
         snapshots_dir: str,
         ret_rules: list[RetentionRule],
-        *,
         label: str = "",
         timeout: int = 60,
+        tags: list[str] | None = None,
     ):
-        super().__init__(ret_rules=ret_rules, label=label, timeout=timeout)
+        super().__init__(ret_rules=ret_rules, label=label, timeout=timeout, tags=tags)
         self.volume = volume
         self.snapshots_dir = snapshots_dir
         self.ret_rules = ret_rules
@@ -466,16 +481,17 @@ class RsyncSnapshot(BackupModule):
 
     def __init__(  # noqa: PLR0913, many args is ok
         self,
+        *,
         ret_rules: list[RetentionRule],
         source: str,
         snapshots_dir: str,
-        *,
         label: str = "",
         args: list[str] | None = None,
         extra_args: list[str] | None = None,
         timeout: int = 60 * 10,
+        tags: list[str] | None = None,
     ):
-        super().__init__(ret_rules=ret_rules, label=label, timeout=timeout)
+        super().__init__(ret_rules=ret_rules, label=label, timeout=timeout, tags=tags)
         self.source = source
         # make sure we have "/" at the end, so the content of the dir
         # is synced rather than the dir itself
@@ -758,6 +774,13 @@ def get_parser(commands: list[str]) -> argparse.ArgumentParser:
         action="store_true",
     )
     parser.add_argument(
+        "--tags",
+        help="Filter only those backup definitions that are tagged by "
+        "at least one of the comma separated tags",
+        required=False,
+        default=None,
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         help="Verbose output",
@@ -811,7 +834,7 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
 
 
 # ruff: disable[T201]
-def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
+def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
     """main function for command line call"""
 
     def show() -> None:
@@ -932,7 +955,7 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
     error_exit = False
     try:
         configs = []
-        instances = []
+        instances: list[BackupModule] = []
         if args.config:
             configs.append(args.config)
         else:
@@ -972,6 +995,21 @@ def main() -> None:  # noqa: C901, PLR0915 - complexity is OK (for now)
             sys.exit(1)
 
         handler = command_handlers.get(args.command)
+        if args.tags is not None:
+            tags = {_.strip() for _ in args.tags.split(",")}  # set
+            log.debug(f"Filtering using tags: {tags}")
+            filtered_instances = []
+            for instance in instances:
+                if tags & instance.tags:
+                    log.debug(f"{instance} {instance.tags} matching {tags}")
+                    filtered_instances.append(instance)
+                else:
+                    log.debug(
+                        f"{instance} excluded, {instance.tags} not matching {tags}"
+                    )
+            instances = filtered_instances
+            if len(instances) == 0:
+                print("No instances left after tag filters!", file=sys.stderr)
         if handler is None:
             err_print(f"Unknown command: {args.command}")
             sys.exit(1)

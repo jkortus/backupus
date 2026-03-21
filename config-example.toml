@@ -8,3 +8,4 @@ ret_rules = [
     {name="1day", min_age="1d", count=1},
 ]
 timeout="1m"
+tags="system-update,other-tag"
