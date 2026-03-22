@@ -16,7 +16,7 @@ log.setLevel(logging.ERROR)
 class Dummy(BackupModule):
 
     def __init__(self, ret_rules: list[RetentionRule]):
-        super().__init__(ret_rules)
+        super().__init__(ret_rules=ret_rules)
         self.backups = []
 
     def get_current_backups(self) -> list[Backup]:

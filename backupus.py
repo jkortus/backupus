@@ -43,6 +43,7 @@ log.setLevel(logging.ERROR)
 
 TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 DEFAULT_CONFIG_DIR = "/etc/backupus.d"
+LATEST_SYMLINK_NAME = "latest"
 
 
 def enforce_types(func: Callable[..., Any]) -> Any:  # noqa: ANN401, allow Any
@@ -177,7 +178,7 @@ class BackupModule:
             self.tags = set()
 
     @abstractmethod
-    def get_current_backups(self) -> list[Backup]:
+    def get_current_backups(self, *, include_unknown: bool = False) -> list[Backup]:
         """
         Returns a list of Backup objects representing backups this
         module is aware of. This list must be sorted by timestamp, latest last.
@@ -185,7 +186,7 @@ class BackupModule:
         pass
 
     @abstractmethod
-    def create_fresh_backup(self) -> None:
+    def create_fresh_backup(self, suffix: str = "") -> None:
         """
         creates a fresh backup. No matter the retention rules, it always
         creates a fresh one. Check retention_process() result to see if
@@ -381,9 +382,11 @@ class BTRFSSnapshot(BackupModule):
         self.snapshots_dir = snapshots_dir
         self.ret_rules = ret_rules
 
-    def create_fresh_backup(self) -> None:
+    def create_fresh_backup(self, suffix: str = "") -> None:
         """Creates a fresh backup"""
         backup_name = timestamp_to_name()
+        if suffix:
+            backup_name = backup_name + "." + suffix
         destination = os.path.join(self.snapshots_dir, backup_name)
         if not os.path.exists(self.snapshots_dir):
             msg = (
@@ -404,7 +407,7 @@ class BTRFSSnapshot(BackupModule):
         log.critical(msg)
         raise RuntimeError(msg)
 
-    def get_current_backups(self) -> list[Backup]:
+    def get_current_backups(self, *, include_unknown: bool = False) -> list[Backup]:
         """Returns a sorted list of Backup objects, latest last"""
         log.debug(f"Scanning for backups in {self.snapshots_dir}")
         backups = []
@@ -428,8 +431,18 @@ class BTRFSSnapshot(BackupModule):
             try:
                 timestamp = timestamp_from_name(basename)
             except ValueError:
-                log.debug(f"Ignoring unparsable directory: {snap.path}")
-                continue
+                if not include_unknown:
+                    log.debug(f"Ignoring unparsable directory: {snap.path}")
+                    continue
+                if basename == LATEST_SYMLINK_NAME:
+                    log.debug(f"Ignoring {basename} as it is a latest backup marker.")
+                    continue
+                # if we want unknown entries present, add a future date,
+                # which prohibits deletion and creation of any new backup
+                log.debug(f"Including unknown backup {snap.path} with artificial date.")
+                timestamp = timestamp_from_name(
+                    timestamp_to_name(dtime=datetime.max.replace(tzinfo=timezone.utc))
+                )
             backups.append(Backup(basename, timestamp, self))
         backups.sort(key=lambda x: x.timestamp)
         return backups
@@ -460,9 +473,8 @@ class BTRFSSnapshot(BackupModule):
             latest = self.get_current_backups()[-1]
         except IndexError:
             return  # no backups present
-        latest_mark = "latest"
         src = os.path.join(self.snapshots_dir, latest.name)
-        dst = os.path.join(self.snapshots_dir, latest_mark)
+        dst = os.path.join(self.snapshots_dir, LATEST_SYMLINK_NAME)
         try:
             # tmp symlink and os.rename() would be technically better,
             # but this is good for now
@@ -478,6 +490,8 @@ BACKUP_MODULES.append(BTRFSSnapshot)
 
 class RsyncSnapshot(BackupModule):
     """Module for taking snapshots of a filesystem structure using rsync"""
+
+    CURRENT_DIR = "current"  # directory to which backup is being resynced
 
     def __init__(  # noqa: PLR0913, many args is ok
         self,
@@ -513,7 +527,7 @@ class RsyncSnapshot(BackupModule):
             self.args = args
         self.extra_args = extra_args
 
-    def get_current_backups(self) -> list[Backup]:
+    def get_current_backups(self, *, include_unknown: bool = False) -> list[Backup]:
         """Returns a sorted list of Backup objects, latest last"""
         log.debug(f"Scanning for backups in {self.snapshots_dir}")
         backups = []
@@ -525,16 +539,31 @@ class RsyncSnapshot(BackupModule):
             try:
                 timestamp = timestamp_from_name(entry)
             except ValueError:
-                log.debug(f"Ignoring timestamp non-conforming dir: {entry}")
-                continue
+                if not include_unknown:
+                    log.debug(f"Ignoring timestamp non-conforming dir: {entry}")
+                    continue
+                if entry == LATEST_SYMLINK_NAME:
+                    log.debug(f"Ignoring {entry} as it is a latest backup marker.")
+                    continue
+                if entry == self.CURRENT_DIR:
+                    log.debug(f"Ignoring {entry} - it is 'current' working dir.")
+                    continue
+                # if we want unknown entries present, add a future date,
+                # which prohibits deletion and creation of any new backup
+                log.debug(f"Including unknown backup {entry} with artificial date.")
+                timestamp = timestamp_from_name(
+                    timestamp_to_name(dtime=datetime.max.replace(tzinfo=timezone.utc))
+                )
             backups.append(Backup(entry, timestamp, self))
         backups.sort(key=lambda x: x.timestamp)
         return backups
 
-    def create_fresh_backup(self) -> None:
+    def create_fresh_backup(self, suffix: str = "") -> None:
         """Creates a fresh backup"""
         backup_name = timestamp_to_name()
-        destination = os.path.join(self.snapshots_dir, "current")
+        if suffix:
+            backup_name = backup_name + "." + suffix
+        destination = os.path.join(self.snapshots_dir, self.CURRENT_DIR)
         if not os.path.exists(self.snapshots_dir):
             msg = (
                 f"Directory {self.snapshots_dir} does not exist! "
@@ -606,9 +635,8 @@ class RsyncSnapshot(BackupModule):
             latest = self.get_current_backups()[-1]
         except IndexError:
             return  # no backups present
-        latest_mark = "latest"
         src = os.path.join(self.snapshots_dir, latest.name)
-        dst = os.path.join(self.snapshots_dir, latest_mark)
+        dst = os.path.join(self.snapshots_dir, LATEST_SYMLINK_NAME)
         try:
             # tmp symlink and os.rename() would be technically better,
             # but this is good for now
@@ -781,6 +809,16 @@ def get_parser(commands: list[str]) -> argparse.ArgumentParser:
         default=None,
     )
     parser.add_argument(
+        "--suffix",
+        help="When creating new backup add a suffix to the created backup name. "
+        "This forces creation of a new backup regardless of retention "
+        "schedule and excludes it from retention processing."
+        "Useful for taking a backup before system update. "
+        "Must be removed manually later.",
+        required=False,
+        default="",
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         help="Verbose output",
@@ -837,7 +875,7 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
 def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
     """main function for command line call"""
 
-    def show() -> None:
+    def show(*, show_unknown: bool = False) -> None:
         nonlocal error_exit
         for instance in instances:
             try:
@@ -845,6 +883,16 @@ def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
                 print(f"{instance}:")
                 for k, v in result.mapping.items():
                     print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
+                if show_unknown:
+                    print("\t--- Uknown backups, excluded from automation ---")
+                    unknowns = [
+                        backup
+                        for backup in instance.get_current_backups(include_unknown=True)
+                        if backup.timestamp
+                        == datetime.max.replace(microsecond=0, tzinfo=timezone.utc)
+                    ]
+                    for unknown in unknowns:
+                        print(f"\t{unknown.name}: [uknown/manual]")
                 if result.seconds_to_new_backup < 0:
                     delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
                     new_date = (
@@ -871,21 +919,17 @@ def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
                 error_exit = True
 
     def new_backup_forced() -> None:
-        return new_backup(force=True)
+        return new_backup(suffix="forced")
 
-    def new_backup(*, force: bool = False) -> None:
+    def new_backup(*, suffix: str = "") -> None:
         nonlocal error_exit
         print(f"Checking the need of new backups in {len(instances)} configurations...")
         for instance in instances:
             try:
                 result = instance.retention_process()
-                if result.seconds_to_new_backup <= 0 or force:
-                    if force:
-                        print(
-                            "Crating new backup on user request (ignoring retention rules)."
-                        )
+                if result.seconds_to_new_backup <= 0 or suffix != "":
                     print(f"{instance} requires new backup. Executing...")
-                    instance.create_fresh_backup()
+                    instance.create_fresh_backup(suffix=suffix)
                     if not args.no_mark_latest:
                         instance.mark_latest()
                     print(f"{instance} Backup created.")
@@ -941,12 +985,13 @@ def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
 
     command_handlers = {
         "show": show,
-        "new": new_backup,
+        "new": lambda: new_backup(suffix=args.suffix),
         "force-new": new_backup_forced,
         "purge": purge,
         "new-and-purge": new_and_purge,
         "zabbix-discovery": print_zabbix_discovery,
         "zabbix-monitor": print_zabbix_monitor,
+        "show-all": lambda: show(show_unknown=True),
     }
     parser = get_parser(commands=list(command_handlers.keys()))
     args = parser.parse_args()
