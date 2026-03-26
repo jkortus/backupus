@@ -173,6 +173,8 @@ class BackupModule:
             raise RuntimeError("No retention rules specified.")
         self.timeout = timeout
         if tags is not None:
+            if len(tags) == 0:
+                raise ValueError("Tags must not be an empty set!")
             self.tags = set(tags)
         else:
             self.tags = set()
@@ -325,7 +327,7 @@ class BackupModule:
         # comma separated tags string to list
         if "tags" in instance_args:
             instance_args["tags"] = [
-                _.strip() for _ in instance_args["tags"].split(",")
+                _.strip() for _ in instance_args["tags"].split(",") if _.strip() != ""
             ]
         log.debug(f"{cls.__name__}({instance_args=})")
         instance = cls(ret_rules=ret_rules, **instance_args)
@@ -804,7 +806,7 @@ def get_parser(commands: list[str]) -> argparse.ArgumentParser:
     parser.add_argument(
         "--tags",
         help="Filter only those backup definitions that are tagged by "
-        "at least one of the comma separated tags",
+        "at least one of the comma separated tags (logical OR)",
         required=False,
         default=None,
     )
@@ -1041,7 +1043,10 @@ def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
 
         handler = command_handlers.get(args.command)
         if args.tags is not None:
-            tags = {_.strip() for _ in args.tags.split(",")}  # set
+            tags = {_.strip() for _ in args.tags.split(",") if _.strip() != ""}  # set
+            if len(tags) == 0:
+                print("Tags must not be empty when specified.", file=sys.stderr)
+                sys.exit(1)
             log.debug(f"Filtering using tags: {tags}")
             filtered_instances = []
             for instance in instances:
@@ -1055,6 +1060,7 @@ def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
             instances = filtered_instances
             if len(instances) == 0:
                 print("No instances left after tag filters!", file=sys.stderr)
+                sys.exit(1)
         if handler is None:
             err_print(f"Unknown command: {args.command}")
             sys.exit(1)
