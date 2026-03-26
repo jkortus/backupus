@@ -1,0 +1,7 @@
+[test]
+module = "RsyncSnapshot"
+source = "/x"
+snapshots_dir = "/y"
+ret_rules = [
+    {name="1sec", min_age=0, count=1 },
+]

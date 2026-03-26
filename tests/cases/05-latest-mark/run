@@ -1,0 +1,26 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+btrfs_setup
+mp=$BTRFS_MOUNTPOINT
+
+# rsync setup
+rsync_setup
+root=$RSYNC_ROOT
+destination="$RSYNC_ROOT/destination"
+
+$B --config ./config-btrfs.toml --no-mark-latest new || log_error "Failed to create btrfs backup"
+[[ ! -e "$mp/snapshots/latest" ]]  || log_error "Latest mark is present when it should not be"
+sleep 1 # make sure the retention timer expires
+$B --config ./config-btrfs.toml new || log_error "Failed to create btrfs backup"
+[[ -e "$mp/snapshots/latest" ]]  || log_error "Latest mark is not present when it should be"
+
+$B --config ./config-rsync.toml --no-mark-latest new || log_error "Failed to create rsync backup"
+[[ ! -e "$destination/latest" ]]  || log_error "Latest mark is present when it should not be"
+sleep 1
+$B --config ./config-rsync.toml new || log_error "Failed to create rsync backup"
+[[ -e "$destination/latest" ]]  || log_error "Latest mark is present when it should not be"
+
+btrfs_teardown
+rsync_cleanup
+

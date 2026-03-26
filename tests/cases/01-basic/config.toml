@@ -1,0 +1,7 @@
+[backup-example]
+module = "BTRFSSnapshot"
+volume = "/nothing"
+snapshots_dir = "/nothing"
+ret_rules = [
+    {name="1sec", min_age=1, count=1},
+]

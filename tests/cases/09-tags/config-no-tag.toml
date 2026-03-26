@@ -1,0 +1,8 @@
+[backup-example]
+module = "RsyncSnapshot"
+source = "/var/testing/rsync/origin"
+snapshots_dir = "/var/testing/rsync/destination"
+ret_rules = [
+    {name="1sec", min_age=1, count=1 },
+]
+

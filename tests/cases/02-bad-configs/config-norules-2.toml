@@ -1,0 +1,4 @@
+[test]
+module = "RsyncSnapshot"
+source = "/x"
+snapshots_dir = "/y"

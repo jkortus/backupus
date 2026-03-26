@@ -8,6 +8,7 @@ function build-rpms {
         suffix=""
     fi
     python tests.py && \
+    ./tests/vmtest.sh && \
     rpmbuild -ba backupus.spec \
         --define "_sourcedir $(pwd)" \
         --define "_rpmdir $(pwd)/RPMS" \
@@ -15,7 +16,7 @@ function build-rpms {
         --define "_builddir /tmp/build" \
         --define "dist $(date +%Y%m%d.%H%M).$(git rev-parse --short HEAD)${suffix}" && \
 
-    rpm --addsign RPMS/noarch/*.rpm
+    rpm --addsign RPMS/noarch/*.rpm && \
     rpm --addsign SRPMS/*.rpm
 }
 

@@ -1,0 +1,24 @@
+#!/bin/bash
+
+# Test that latest and current dirs are not showing in show and show-all outputs
+
+. $(dirname $0)/../functions
+cd_local
+btrfs_setup
+rsync_setup
+
+log "Testing btrfs"
+$B --config ./config-btrfs.toml new || log_error "Failed to create btrfs backup"
+$B --config ./config-btrfs.toml show | grep -q latest && log_error "'latest' backup should not be present in show output"
+$B --config ./config-btrfs.toml show-all | grep -q latest && log_error "'latest' directory should be present in show-all output"
+
+log "Testing rsync suffix"
+$B --config ./config-rsync.toml new || log_error "Failed to create rsync backup"
+$B --config ./config-rsync.toml show | grep -q latest && log_error "'latest' directory should not be present in show output"
+$B --config ./config-rsync.toml show | grep -q current && log_error "'current' directory should not be present in show output"
+$B --config ./config-rsync.toml show-all | grep -q latest && log_error "'latest' directory should not be present in show-all output"
+$B --config ./config-rsync.toml show-all | grep -q current && log_error "'current' directory should not be present in show-all output"
+
+btrfs_teardown
+rsync_cleanup
+

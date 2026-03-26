@@ -1,0 +1,8 @@
+[test]
+module = "non-existing-module"
+source = "/x"
+snapshots_dir = "/y"
+ret_rules = [
+    {name="1sec", min_age=1, count=2 },
+    {name="1day", min_age="1d", count=1},
+]

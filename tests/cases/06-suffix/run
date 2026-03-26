@@ -1,0 +1,29 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+
+btrfs_setup
+mp=$BTRFS_MOUNTPOINT
+
+
+# rsync setup
+rsync_setup
+destination="$RSYNC_ROOT/destination"
+
+suffix="random-string-324265"
+
+log "Testing btrfs suffix"
+$B --config ./config-btrfs.toml --suffix $suffix new || log_error "Failed to create btrfs backup"
+ls "$mp/snapshots" | grep -q $suffix || log_error "Suffix directory not found"
+$B --config ./config-btrfs.toml show | grep -q $suffix && log_error "Suffix directory should not be present in show output"
+$B --config ./config-btrfs.toml show-all | grep -q $suffix || log_error "Suffix directory should be present in show-all output"
+
+log "Testing rsync suffix"
+$B --config ./config-rsync.toml --suffix $suffix new || log_error "Failed to create rsync backup"
+ls "$destination" | grep -q $suffix || log_error "Suffix directory not found"
+$B --config ./config-rsync.toml show | grep -q $suffix && log_error "Suffix directory should not be present in show output"
+$B --config ./config-rsync.toml show-all | grep -q $suffix || log_error "Suffix directory should be present in show-all output"
+
+btrfs_teardown
+rsync_cleanup
+

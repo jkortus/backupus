@@ -1,0 +1,23 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+rsync_setup
+
+log "Testing zabbix discovery"
+$B --config ./config.toml zabbix-discovery | jq --exit-status 'all(.[]; has("{#LABEL}") and has("{#DETAIL}"))' \
+  || log_error "JSON structure mismatch, one of the objects has no {#LABEL} or {#DETAIL} key."
+
+log "Testing duplicate labels in configs"
+$B --config-dir ./duplicates zabbix-discovery && log_error "Configs with duplicate labels must fail zabbix-discovery"
+
+log "Testing zabbix monitor"
+$B --config ./config.toml zabbix-monitor | jq --exit-status '. == {
+  "backup-example": {
+    "min_interval": 1,
+    "time_to_next": 0
+  }
+}' || log_error "Zabbix monitor output has unexpected structure or values"
+
+
+rsync_cleanup
+exit 0

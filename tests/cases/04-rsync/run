@@ -1,0 +1,36 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+rsync_setup
+
+echo "sample data" > "$RSYNC_ROOT/origin/test-file"
+destination="$RSYNC_ROOT/destination"
+
+log "Testing basic rsync snapshot"
+$B --config ./config.toml new || log_error "Failed to create new backup"
+
+[[ -e "$destination/current/test-file" ]] || log_error "test-file not present in snapshot destination"
+
+
+$B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not showing up"
+sleep 2
+$B --config ./config.toml new || log_error "Failed to create new backup"
+# there will be 1x 1sec and 1x 'to be deleted'
+$B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not showing up"
+$B --config ./config.toml show | grep -q 'to be deleted' || log_error "Old backup not marked for deletion"
+$B --config ./config.toml purge || log_error "Failed purging old backups"
+
+# check after purge
+# new backup present, even if expired, the last one must remain
+$B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not showing up"
+# old one deleted
+$B --config ./config.toml show | grep -q 'to be deleted' && log_error "Old backup not deleted"
+
+# extra args, the test-file should be removed from the backup snapshot
+sleep 1 # make sure the previous backup expires
+$B --config ./config-extra-args.toml new || log_error "failed to create new extra-args backup"
+[[ -e "$destination/current/test-file" ]] && log_error "test-file present in snapshot destination, extra args effect failed"
+
+
+rsync_cleanup
+

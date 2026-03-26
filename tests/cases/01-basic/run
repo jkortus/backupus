@@ -1,0 +1,16 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+
+log "Running without arguments exits non-zero"
+$B && log_error "Incorrect exit code returned"
+log "Running with --help exists zero"
+$B --help >/dev/null || log_error "Incorrect exit code for --help"
+log "Running with --config"
+$B --config ./config.toml show || log_error "Execution with --config failed"
+log "Running with --config-dir ."
+$B --config-dir . show || log_error "Execution with --config-dir failed"
+log "Running unknown command"
+$B --config-dir . nonsensical-command && log_error "Execution with bad command must fail"
+
+exit 0 # clear the error exit from the last command

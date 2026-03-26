@@ -1,0 +1,80 @@
+#!/bin/bash
+
+if [[ ! -z "$TEST_DEBUG" ]]; then
+    set -x
+fi
+
+export B=/home/core/backupus/backupus.py
+export BTRFS_MOUNTPOINT="/var/testing/btrfs"
+export RSYNC_ROOT="/var/testing/rsync"
+
+function log_error {
+    echo "$0: ERROR:" "$@" >&2
+    exit 1
+}
+
+function log {
+    echo "$0:" "$@"
+}
+
+function cd_local {
+    # changes dir to respective test case directory
+    cd -- "$(dirname -- $0)"
+}
+
+function supress_errors {
+    exec 99>&2
+    exec 2>/dev/null
+}
+
+function cancel_supress_errors {
+    exec 2>&99
+}
+
+function btrfs_setup {
+    btrfs_teardown
+    mkdir -p /var/testing
+    btrfs_setup_generic "/var/testing/btrfs.dat" "$BTRFS_MOUNTPOINT"
+    mkdir -p "$BTRFS_MOUNTPOINT/snapshots"
+}
+
+function btrfs_teardown {
+    btrfs_teardown_generic "/var/testing/btrfs.dat" "$BTRFS_MOUNTPOINT"
+}
+
+function btrfs_setup_generic {
+    local source_file=$1
+    local mount_point=$2
+    truncate -s 1G "$source_file"
+    mkfs.btrfs "$source_file" >/dev/null
+    mkdir -p "$mount_point" 2>/dev/null
+    mount "$source_file" "$mount_point"
+
+}
+function btrfs_teardown_generic {
+    local source_file=$1
+    local mount_point=$2
+    [[ -z "$TEST_DEBUG" ]] && supress_errors
+    umount "$mount_point"
+    rmdir "$mount_point"
+    rm -f "$source_file"
+    [[ -z "$TEST_DEBUG" ]] && cancel_supress_errors
+}
+
+function rsync_setup {
+    rsync_cleanup
+    mkdir -p "$RSYNC_ROOT/origin"
+    mkdir -p "$RSYNC_ROOT/destination"
+
+}
+
+function rsync_cleanup {
+    [[ -z "$TEST_DEBUG" ]] && supress_errors
+    rm -rf "$RSYNC_ROOT"
+    [[ -z "$TEST_DEBUG" ]] && cancel_supress_errors
+}
+
+
+
+
+
