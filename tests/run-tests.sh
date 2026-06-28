@@ -26,7 +26,7 @@ if [[ ! -z "$1" ]]; then
     echo
     echo
 else
-    for casedir in `find cases -type d -maxdepth 1| tail -n +2`; do
+    for casedir in `find cases -type d -maxdepth 1| tail -n +2 | sort`; do
         echo "~~~~~~~~~~~ Case $casedir ~~~~~~~~~~~"
         $casedir/run || report_failure "$casedir"
         echo
