@@ -9,3 +9,4 @@ ret_rules = [
 ]
 timeout="1m"
 tags="system-update,other-tag"
+allowed_local_times="03:00-3:32;6-9"

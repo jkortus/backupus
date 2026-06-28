@@ -1,0 +1,80 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+
+log "Testing invalid config files..."
+for config in bad-config-*.toml; do
+    log "  testing $config"
+    [[ -z "$TEST_DEBUG" ]] && supress_errors
+    $B --config $config show
+    exit_code=$?
+    [[ -z "$TEST_DEBUG" ]] && cancel_supress_errors
+    [[ $exit_code -eq 0 ]] && log_error "Incorrect exit code ($exit_code) returned for $config"
+done
+
+TMP_CONF=/tmp/config-tmp.toml
+rm -f "$TMP_CONF"
+
+# btrfs setup
+btrfs_setup
+mp=$BTRFS_MOUNTPOINT
+
+# rsync setup
+rsync_setup
+destination="$RSYNC_ROOT/destination"
+
+current_hour=$(date +%H)
+
+# these must match with configs!
+BTRFS_DEST=/var/testing/btrfs/snapshots
+RSYNC_DEST=/var/testing/rsync/destination
+
+# disallow any backup in now +- 2 hours
+# 10# -> interpret as decimal even when starting with zero
+hour_minus_2=$(( (10#$current_hour + 24 - 2) % 24 ))
+hour_minus_3=$(( (10#$current_hour + 24 - 3) % 24 ))
+
+# btrfs
+sed "s/TIMESPEC/$hour_minus_3-$hour_minus_2/" config-btrfs.toml > "$TMP_CONF"
+cat "$TMP_CONF"
+# the command should exit with 0 
+$B --config "$TMP_CONF" new || log_error "Failed to create a BTRFS backup when it should have been allowed."
+# make sure no files are present
+[[ $(ls "$BTRFS_DEST" | wc -l ) -eq 0 ]] || log_error "Content created in $BTRFS_DEST while there should be none"
+# now create a backup with suffix, this must succeed
+$B --config "$TMP_CONF" --suffix "suffix" new || log_error "Failed to create a BTRFS backup when it should have been allowed."
+[[ $(ls "$BTRFS_DEST" | wc -l ) -gt 0 ]] || log_error "Content should have been created in $BTRFS_DEST while there is none"
+
+# rsync
+sed "s/TIMESPEC/$hour_minus_3-$hour_minus_2/" config-rsync.toml > "$TMP_CONF"
+cat "$TMP_CONF"
+$B --config "$TMP_CONF" new || log_error "Failed to create a RSYNC backup when it should have been allowed."
+# make sure no files are present
+[[ $(ls "$RSYNC_DEST" | wc -l ) -eq 0 ]] || log_error "Content created in $RSYNC_DEST while there should be none"
+# now create a backup with suffix, this must succeed
+$B --config "$TMP_CONF" --suffix "suffix" new || log_error "Failed to create a RSYNC backup when it should have been allowed."
+[[ $(ls "$RSYNC_DEST" | wc -l ) -gt 0 ]] || log_error "Content missing in $RSYNC_DEST while there should be one"
+
+
+
+
+# allow backup in now +- 2 hours
+# 10# -> interpret as decimal even when starting with zero
+hour_minus_2=$(( (10#$current_hour + 24 - 2) % 24 ))
+hour_plus_2=$(( (10#$current_hour + 24 + 2) % 24 ))
+
+# btrfs
+sed "s/TIMESPEC/$hour_minus_2-$hour_plus_2/" config-btrfs.toml > "$TMP_CONF"
+cat "$TMP_CONF"
+$B --config "$TMP_CONF" new || log_error "Failed to create a BTRFS backup when it should have been allowed."
+[[ -e "$BTRFS_DEST/latest" ]] || log_error "Looks like the backup has not been created! Latest link is missing."
+# rsync
+sed "s/TIMESPEC/$hour_minus_2-$hour_plus_2/" config-rsync.toml > "$TMP_CONF"
+cat "$TMP_CONF"
+$B --config "$TMP_CONF" new || log_error "Failed to create a RSYNC backup when it should have been allowed."
+[[ -e "$RSYNC_DEST/latest" ]] || log_error "Looks like the backup has not been created! Latest link is missing."
+
+btrfs_teardown
+rsync_cleanup
+
+exit 0 # log_error would have exited before if anything was wrong

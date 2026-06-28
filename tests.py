@@ -7,6 +7,7 @@ from backupus import Backup, BackupModule, RetentionRule, timestamp_to_name
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 
+# ruff: noqa
 
 logging.basicConfig()
 log = logging.getLogger(__name__)
@@ -215,6 +216,147 @@ class RetentionLogicTests(unittest.TestCase):
             "2026-02-09-12:00:00",  # newest
         ]
         self.assertEqual(names_to_keep, [_.name for _ in result.backups_to_keep])
+
+
+class AllowedTimesParsingTests(unittest.TestCase):
+    def _now(self):
+        """helper to return today with zero time values in local TZ"""
+        return (
+            datetime.now()
+            .astimezone()
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+        )
+
+    def test_parse_valid_time_spec(self):
+        """Test valid time specs parsing for a single entry"""
+        dummy = Dummy(ret_rules=[RetentionRule(min_age=10, count=1)])
+        now = self._now()
+        time_specs = [
+            # (string, expected datetime start, end)
+            (
+                "3",  # 03:00 -> 03:59:59
+                (
+                    now.replace(hour=3).astimezone(timezone.utc),
+                    (
+                        now.replace(hour=3) + timedelta(hours=1, microseconds=-1)
+                    ).astimezone(timezone.utc),
+                ),
+            ),
+            (
+                "3-4",  # same as "3"
+                (
+                    now.replace(hour=3).astimezone(timezone.utc),
+                    (
+                        now.replace(hour=3) + timedelta(hours=1, microseconds=-1)
+                    ).astimezone(timezone.utc),
+                ),
+            ),
+            (
+                "3:00-4",  # same as "3"
+                (
+                    now.replace(hour=3).astimezone(timezone.utc),
+                    (
+                        now.replace(hour=3) + timedelta(hours=1, microseconds=-1)
+                    ).astimezone(timezone.utc),
+                ),
+            ),
+            (
+                "3-4:00",  # same as "3"
+                (
+                    now.replace(hour=3).astimezone(timezone.utc),
+                    (
+                        now.replace(hour=3) + timedelta(hours=1, microseconds=-1)
+                    ).astimezone(timezone.utc),
+                ),
+            ),
+            (
+                "3:00-4:00",  # same as "3"
+                (
+                    now.replace(hour=3).astimezone(timezone.utc),
+                    (
+                        now.replace(hour=3) + timedelta(hours=1, microseconds=-1)
+                    ).astimezone(timezone.utc),
+                ),
+            ),
+            (
+                "03:00-04:00",  # same as "3"
+                (
+                    now.replace(hour=3).astimezone(timezone.utc),
+                    (
+                        now.replace(hour=3) + timedelta(hours=1, microseconds=-1)
+                    ).astimezone(timezone.utc),
+                ),
+            ),
+            (
+                "03:12-04:12",
+                (
+                    now.replace(hour=3, minute=12).astimezone(timezone.utc),
+                    (
+                        now.replace(hour=4, minute=12) + timedelta(microseconds=-1)
+                    ).astimezone(timezone.utc),
+                ),
+            ),
+        ]
+        for ts in time_specs:
+            log.debug(f"Testing time spec: {ts}")
+            parsed = dummy._parse_local_time_specs(ts[0])[0]
+            log.debug(f"Parsed: {parsed}")
+            log.debug("\n" f"Parsed   start={parsed[0]}\n" f"Expected start={ts[1][0]}")
+            log.debug("\n" f"Parsed   end={parsed[1]}\n" f"Expected end={ts[1][1]}")
+            self.assertEqual(parsed, ts[1])
+
+    def test_parse_valid_time_specs(self):
+        """Tests parsing of multiple valid entries"""
+        dummy = Dummy(ret_rules=[RetentionRule(min_age=10, count=1)])
+        now = self._now()
+        specs = "3       ;4-5 ; 12: 33-15"  # spaces intentional
+        parsed = dummy._parse_local_time_specs(specs)
+        expected = [
+            (
+                now.replace(hour=3).astimezone(timezone.utc),
+                (now.replace(hour=3) + timedelta(hours=1, microseconds=-1)).astimezone(
+                    timezone.utc
+                ),
+            ),
+            (
+                now.replace(hour=4).astimezone(timezone.utc),
+                (now.replace(hour=5) + timedelta(microseconds=-1)).astimezone(
+                    timezone.utc
+                ),
+            ),
+            (
+                now.replace(hour=12, minute=33).astimezone(timezone.utc),
+                (now.replace(hour=15) + timedelta(microseconds=-1)).astimezone(
+                    timezone.utc
+                ),
+            ),
+        ]
+        self.assertEqual(parsed, expected)
+
+    def test_parse_invalid_time_specs(self):
+        dummy = Dummy(ret_rules=[RetentionRule(min_age=10, count=1)])
+        invalid_specs = [
+            "",  # empty
+            ";;;",  # empty also
+            "44",  # invalid hour
+            "12-",  # unclosed range
+            "33-11",  # invalid hour
+            "12:94-13:44"  # invalid minutes
+            "5-3",  # start > end
+            "03-02:59"  # start > end
+            "2:33",  # full hour spec with minutes
+            "3-3",  # start == end
+            "3-03:00",  # start == end
+            "03:33-03:33",  # start == end
+            "03:22:11-04",  # seconds not allowed
+            "fsd",  # garbage
+            "-",  # garbage, using split chars used internally
+            "-:",  # garbage, using split chars used internally
+        ]
+        for spec in invalid_specs:
+            log.debug(f"Testing invalid spec: {spec}")
+            with self.assertRaises(ValueError):
+                dummy._parse_local_time_specs(spec)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Module for automated backups with retention logic"""
+
 # to allow forward type annotations (not yet defined, but used classes),
 # required for python <3.14
 from __future__ import annotations
@@ -166,6 +167,7 @@ class BackupModule:
         label: str = "",
         timeout: int = 60 * 60,
         tags: list[str] | None = None,
+        allowed_local_times: str | None = None,
     ):
         self.ret_rules = ret_rules
         self.label = label
@@ -180,6 +182,12 @@ class BackupModule:
             self.tags = set(tags)
         else:
             self.tags = set()
+        if allowed_local_times:  # str
+            self.allowed_local_times = self._parse_local_time_specs(
+                allowed_local_times
+            )  # list[tuple[datetime, datetime]]
+        else:
+            self.allowed_local_times = []
 
     @abstractmethod
     def get_current_backups(self, *, include_unknown: bool = False) -> list[Backup]:
@@ -295,6 +303,85 @@ class BackupModule:
             seconds_to_new_backup=seconds_to_new_backup,
         )
 
+    def _parse_local_time_specs(  # noqa: C901, PLR0915, complexity ok
+        self, specs: str
+    ) -> list[tuple[datetime, datetime]]:
+        """
+        Parses local time specs like "2;03-04;5:24-5:33" into a list
+        of tuples of (start,end) UTC datetimes
+        """
+        result = []
+        log.debug(f"Timespec: parsing {specs}")
+        for subspec in specs.replace(" ", "").split(";"):
+            parts = subspec.split("-")
+            if len(parts) == 1:
+                # only hour specs, valid for the whole hour
+                try:
+                    if len(parts[0].split(":")) > 1:
+                        log.debug(f"Minute specs invalid in non-interval: {subspec}")
+                        raise ValueError  # generic, caught later  # noqa: TRY301
+                    hour = int(parts[0])
+                except ValueError:
+                    raise ValueError(
+                        f"Invalid time specs {specs}: {parts[0]} is not valid."
+                    ) from None
+                start = datetime.now().astimezone()
+                start = start.replace(hour=hour, minute=0, second=0, microsecond=0)
+                end = start + timedelta(hours=1) - timedelta(microseconds=1)
+                log.debug(f"Timespec (local): {subspec} -> {start} - {end}")
+                start = start.astimezone(timezone.utc)
+                end = end.astimezone(timezone.utc)
+                log.debug(f"Timespec   (UTC): {subspec} -> {start} - {end}")
+                result.append((start, end))
+            elif len(parts) == 2:  # noqa: PLR2004, no need for constant
+                # start and end
+                try:
+                    _start, _end = subspec.split("-")
+                except ValueError:
+                    raise ValueError(f"Invalid spec: {subspec}") from None
+                if len(_start.split(":")) > 2 or len(_end.split(":")) > 2:
+                    raise ValueError(f"Invalid specs: {subspec}. Seconds not allowed.")
+                _start_hour = _start.split(":")[0]
+                try:
+                    _start_min = _start.split(":")[1]
+                except IndexError:
+                    _start_min = 0
+                _end_hour = _end.split(":")[0]
+                try:
+                    _end_min = _end.split(":")[1]
+                except IndexError:
+                    _end_min = 0
+                try:
+                    start_hour = int(_start_hour)
+                    start_min = int(_start_min)
+                    end_hour = int(_end_hour)
+                    end_min = int(_end_min)
+                except ValueError:
+                    raise ValueError(f"Invalid spec: {subspec}") from None
+                start = datetime.now().astimezone()
+                start = start.replace(
+                    hour=start_hour, minute=start_min, second=0, microsecond=0
+                )
+                end = datetime.now().astimezone()
+                end = end.replace(
+                    hour=end_hour, minute=end_min, second=0, microsecond=0
+                ) - timedelta(microseconds=1)
+                if end <= start:
+                    raise ValueError(
+                        f"Invalid spec: {subspec}. Start time must be before end."
+                    )
+                log.debug(f"Timespec (local): {subspec} -> {start} - {end}")
+                start = start.astimezone(timezone.utc)
+                end = end.astimezone(timezone.utc)
+                log.debug(f"Timespec   (UTC): {subspec} -> {start} - {end}")
+                result.append((start, end))
+
+            else:  # parts not 1 or 2
+                raise ValueError(
+                    f"Invalid time specs {specs}: {subspec} is not a valid time definition."
+                )
+        return result
+
     @classmethod
     def parse_from_toml(cls, toml: dict, label: str = "") -> Self:
         """Loads an instance of this class based on toml_string variables"""
@@ -380,8 +467,15 @@ class BTRFSSnapshot(BackupModule):
         label: str = "",
         timeout: int = 60,
         tags: list[str] | None = None,
+        allowed_local_times: str | None = None,
     ):
-        super().__init__(ret_rules=ret_rules, label=label, timeout=timeout, tags=tags)
+        super().__init__(
+            ret_rules=ret_rules,
+            label=label,
+            timeout=timeout,
+            tags=tags,
+            allowed_local_times=allowed_local_times,
+        )
         self.volume = volume
         self.snapshots_dir = snapshots_dir
         self.ret_rules = ret_rules
@@ -508,8 +602,15 @@ class RsyncSnapshot(BackupModule):
         extra_args: list[str] | None = None,
         timeout: int = 60 * 10,
         tags: list[str] | None = None,
+        allowed_local_times: str | None = None,
     ):
-        super().__init__(ret_rules=ret_rules, label=label, timeout=timeout, tags=tags)
+        super().__init__(
+            ret_rules=ret_rules,
+            label=label,
+            timeout=timeout,
+            tags=tags,
+            allowed_local_times=allowed_local_times,
+        )
         self.source = source
         # make sure we have "/" at the end, so the content of the dir
         # is synced rather than the dir itself
@@ -818,7 +919,8 @@ def get_parser(commands: list[str]) -> argparse.ArgumentParser:
         "This forces creation of a new backup regardless of retention "
         "schedule and excludes it from retention processing."
         "Useful for taking a backup before system update. "
-        "Must be removed manually later.",
+        "Must be removed manually later. Also ignores all allowed_local_time "
+        "settings.",
         required=False,
         default="",
     )
@@ -932,8 +1034,29 @@ def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
             try:
                 result = instance.retention_process()
                 if result.seconds_to_new_backup <= 0 or suffix != "":
-                    print(f"{instance} requires new backup. Executing...")
-                    instance.create_fresh_backup(suffix=suffix)
+                    if suffix != "":
+                        print(f"{instance} new backup forced due to suffix usage.")
+                        instance.create_fresh_backup(suffix=suffix)
+                    else:  # no suffix
+                        # check allowed times
+                        if instance.allowed_local_times:
+                            now = datetime.now(tz=timezone.utc)
+                            for start, end in instance.allowed_local_times:
+                                log.debug(
+                                    f"Allowed times: now={now}, start={start}, end={end}"
+                                )
+                                if start <= now <= end:
+                                    log.debug("Allowed times: backup allowed to run.")
+                                    break
+                            else:
+                                log.error(
+                                    f"New backup of {instance} not allowed at this "
+                                    f"time (current time not in allowed times interval)."
+                                )
+                                break  # for instance in instances
+                        print(f"{instance} requires new backup. Executing...")
+                        instance.create_fresh_backup(suffix=suffix)
+
                     if not args.no_mark_latest:
                         instance.mark_latest()
                     print(f"{instance} Backup created.")

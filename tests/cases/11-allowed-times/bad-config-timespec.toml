@@ -1,0 +1,8 @@
+[backup-example]
+module = "BTRFSSnapshot"
+volume = "/var/testing/btrfs"
+snapshots_dir = "/var/testing"
+ret_rules = [
+    {name="1sec", min_age="1s", count=1},
+]
+allowed_local_times="4;99"
