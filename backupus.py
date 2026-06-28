@@ -40,6 +40,8 @@ logging.basicConfig(format=LOG_FORMAT)
 log = logging.getLogger("backupus")
 
 log.setLevel(logging.ERROR)
+if os.environ.get("TEST_DEBUG") is not None:
+    log.setLevel(logging.DEBUG)
 
 TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 DEFAULT_CONFIG_DIR = "/etc/backupus.d"
