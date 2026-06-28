@@ -1,6 +1,7 @@
-#!/bin/bash -x
+#!/bin/bash
+cd "$(dirname "$0")"
 
-MACHINE="test"
+MACHINE="backupus_test"
 
 function cleanup {
     podman machine stop "$MACHINE" 2>/dev/null
@@ -8,16 +9,14 @@ function cleanup {
 }
 
 cleanup
-podman machine init --disk-size 20  --cpus 2 --memory 2048 --volume "/home/jk/wrx/src/backupus:/var/home/core/backupus:ro"  "$MACHINE"
+podman machine init --disk-size 20  --cpus 2 --memory 2048 --volume "$(realpath ..):/var/home/core/backupus:ro"  "$MACHINE"
 podman machine start --no-info "$MACHINE"
-#podman machine cp ../ "$MACHINE:~/backupus"
-podman machine ssh test "echo export SAFE_TO_RUN_TESTS=1 >> ~/.bashrc"
-
-#echo "RETURN CODE: $?"
-
-
-
-#cleanup
+podman machine ssh $MACHINE "echo export SAFE_TO_RUN_TESTS=1 >> ~/.bashrc"
+echo "*********************************************************************"
+echo "Enter the machine using: podman machine ssh $MACHINE"
+echo "Devel files are in /home/core"
+echo "Gain root via sudo bash"
+echo "*********************************************************************"
 
 
 
