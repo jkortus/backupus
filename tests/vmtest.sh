@@ -1,5 +1,8 @@
-#!/bin/bash -x
+#!/bin/bash
 
+if [[ ! -z "$TEST_DEBUG" ]]; then
+    set -x
+fi
 MACHINE="backupus_test"
 
 function cleanup {

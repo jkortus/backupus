@@ -6,7 +6,14 @@ if [[ -z "$SAFE_TO_RUN_TESTS" ]]; then
 fi
 
 function report_failure {
-    echo "ERROR - test case has FAILED!"
+    echo >&2
+    echo "***********************************" >&2
+    echo "** ERROR - test case has FAILED! **" >&2
+    echo "***********************************" >&2
+    if [[ ! -z "$1" ]]; then
+        echo "Supplied info: $1" >&2
+    fi
+    echo >&2
     exit 1
 }
 
@@ -14,16 +21,20 @@ function report_failure {
 cd "$(dirname "$0")"
 if [[ ! -z "$1" ]]; then
     echo "~~~~~~~~~~~ Case (manual pick): $1 ~~~~~~~~~~~"
-    cases/$1/run || report_failure
+    cases/$1/run || report_failure "$1"
     echo "$1 FINISHED SUCCESSFULLY"
     echo
     echo
 else
     for casedir in `find cases -type d -maxdepth 1| tail -n +2`; do
         echo "~~~~~~~~~~~ Case $casedir ~~~~~~~~~~~"
-        $casedir/run || report_failure
+        $casedir/run || report_failure "$casedir"
         echo
         echo
     done
-    echo "ALL TESTS FINISHED SUCCESSFULLY."
+    echo
+    echo "**************************************"
+    echo "** ALL TESTS FINISHED SUCCESSFULLY. **"
+    echo "**************************************"
+    echo
 fi
