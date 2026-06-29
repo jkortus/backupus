@@ -15,7 +15,7 @@ log "Testing empty tags command"
 $B --config ./config-single-tag.toml --tags "" show && log_error "Empty tags in the command should not be allowed"
 
 log "Testing config with empty tags"
-$B --config ./config-empty-tags.toml show && log_error "Config with empty tags must return error!"
+$B --config ./config-empty-tags.toml show 2>/dev/null && log_error "Config with empty tags must return error!"
 
 log "Testing config with no tags and tagged command"
 $B --config ./config-no-tag.toml --tags "abcdefg" show && log_error "Tagged command on untagged config shall fail."
