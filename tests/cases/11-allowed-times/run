@@ -36,7 +36,7 @@ hour_minus_3=$(( (10#$current_hour + 24 - 3) % 24 ))
 
 # btrfs
 sed "s/TIMESPEC/$hour_minus_3-$hour_minus_2/" config-btrfs.toml > "$TMP_CONF"
-cat "$TMP_CONF"
+[[ ! -z "$TEST_DEBUG" ]] && cat "$TMP_CONF"
 # the command should exit with 0 
 $B --config "$TMP_CONF" new || log_error "Failed to create a BTRFS backup when it should have been allowed."
 # make sure no files are present
@@ -47,7 +47,7 @@ $B --config "$TMP_CONF" --suffix "suffix" new || log_error "Failed to create a B
 
 # rsync
 sed "s/TIMESPEC/$hour_minus_3-$hour_minus_2/" config-rsync.toml > "$TMP_CONF"
-cat "$TMP_CONF"
+[[ ! -z "$TEST_DEBUG" ]] && cat "$TMP_CONF"
 $B --config "$TMP_CONF" new || log_error "Failed to create a RSYNC backup when it should have been allowed."
 # make sure no files are present
 [[ $(ls "$RSYNC_DEST" | wc -l ) -eq 0 ]] || log_error "Content created in $RSYNC_DEST while there should be none"
@@ -65,12 +65,12 @@ hour_plus_2=$(( (10#$current_hour + 24 + 2) % 24 ))
 
 # btrfs
 sed "s/TIMESPEC/$hour_minus_2-$hour_plus_2/" config-btrfs.toml > "$TMP_CONF"
-cat "$TMP_CONF"
+[[ ! -z "$TEST_DEBUG" ]] && cat "$TMP_CONF"
 $B --config "$TMP_CONF" new || log_error "Failed to create a BTRFS backup when it should have been allowed."
 [[ -e "$BTRFS_DEST/latest" ]] || log_error "Looks like the backup has not been created! Latest link is missing."
 # rsync
 sed "s/TIMESPEC/$hour_minus_2-$hour_plus_2/" config-rsync.toml > "$TMP_CONF"
-cat "$TMP_CONF"
+[[ ! -z "$TEST_DEBUG" ]] && cat "$TMP_CONF"
 $B --config "$TMP_CONF" new || log_error "Failed to create a RSYNC backup when it should have been allowed."
 [[ -e "$RSYNC_DEST/latest" ]] || log_error "Looks like the backup has not been created! Latest link is missing."
 
