@@ -59,6 +59,7 @@ function btrfs_teardown_generic {
     rmdir "$mount_point"
     rm -f "$source_file"
     [[ -z "$TEST_DEBUG" ]] && cancel_supress_errors
+    return 0
 }
 
 function rsync_setup {
@@ -72,6 +73,7 @@ function rsync_cleanup {
     [[ -z "$TEST_DEBUG" ]] && supress_errors
     rm -rf "$RSYNC_ROOT"
     [[ -z "$TEST_DEBUG" ]] && cancel_supress_errors
+    return 0
 }
 
 
