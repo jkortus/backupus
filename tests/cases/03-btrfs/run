@@ -20,3 +20,17 @@ $B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not 
 $B --config ./config.toml show | grep -q 'to be deleted' && log_error "Old backup not deleted"
 
 btrfs_teardown
+btrfs_setup
+
+# now the same with new-and-purge command
+$B --config ./config.toml new || log_error "Failed to create new backup"
+$B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not showing up"
+sleep 2
+$B --config ./config.toml new-and-purge || log_error "Failed running new-and-purge"
+# check after purge
+# new backup present, even if expired, the last one must remain
+$B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not showing up"
+# old one deleted
+$B --config ./config.toml show | grep -q 'to be deleted' && log_error "Old backup not deleted"
+
+btrfs_teardown
