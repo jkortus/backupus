@@ -303,7 +303,7 @@ class BackupModule:
             seconds_to_new_backup=seconds_to_new_backup,
         )
 
-    def _parse_local_time_specs(  # noqa: C901, PLR0915, complexity ok
+    def _parse_local_time_specs(  # noqa: C901, PLR0912, PLR0915, complexity OK
         self, specs: str
     ) -> list[tuple[datetime, datetime]]:
         """
@@ -312,6 +312,7 @@ class BackupModule:
         """
         result = []
         log.debug(f"Timespec: parsing {specs}")
+        now = datetime.now().astimezone()
         for subspec in specs.replace(" ", "").split(";"):
             parts = subspec.split("-")
             if len(parts) == 1:
@@ -368,15 +369,32 @@ class BackupModule:
                 end = datetime.now().astimezone()
                 end = end.replace(
                     hour=end_hour, minute=end_min, second=0, microsecond=0
-                ) - timedelta(microseconds=1)
-                if end <= start:
-                    raise ValueError(
-                        f"Invalid spec: {subspec}. Start time must be before end."
+                )
+                if start == end:
+                    raise ValueError("Equal start and end in timespec")
+                end = end - timedelta(microseconds=1)  # exclude the end range
+                if end < start:
+                    # `now`` is local time here
+                    if end < now < start:
+                        # this is the time where we should not run, wait for start
+                        end = end + timedelta(days=1)
+                    elif now < end:
+                        # we should run, this is the before-end part,
+                        # must have started before then
+                        start = start - timedelta(days=1)
+                    else:
+                        # this is time when we started already
+                        end = end + timedelta(days=1)
+                    log.debug(
+                        f"Adjusted due to end<start times: "
+                        f"now={now}, start={start}, end={end}"
                     )
+
                 log.debug(f"Timespec (local): {subspec} -> {start} - {end}")
                 start = start.astimezone(timezone.utc)
                 end = end.astimezone(timezone.utc)
                 log.debug(f"Timespec   (UTC): {subspec} -> {start} - {end}")
+
                 result.append((start, end))
 
             else:  # parts not 1 or 2

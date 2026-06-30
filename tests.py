@@ -231,7 +231,7 @@ class AllowedTimesParsingTests(unittest.TestCase):
             .replace(hour=0, minute=0, second=0, microsecond=0)
         )
 
-    def test_parse_valid_time_spec(self):
+    def test_parse_valid_single_time_spec(self):
         """Test valid time specs parsing for a single entry"""
         dummy = Dummy(ret_rules=[RetentionRule(min_age=10, count=1)])
         now = self._now()
@@ -309,6 +309,83 @@ class AllowedTimesParsingTests(unittest.TestCase):
             log.debug("\n" f"Parsed   end={parsed[1]}\n" f"Expected end={ts[1][1]}")
             self.assertEqual(parsed, ts[1])
 
+    def test_spec_end_before_start(self):
+        """Tests case when end is before start"""
+        dummy = Dummy(ret_rules=[RetentionRule(min_age=10, count=1)])
+        orig_datetime = datetime
+
+        def _parse_spec():
+            """Helper for repeated calls"""
+            with patch("__main__.datetime") as mock_date:
+                # patch local datetime
+                mock_date.now.return_value = now
+                mock_date.side_effect = lambda *args, **kw: orig_datetime(*args, **kw)
+                with patch("backupus.datetime") as mock_date2:
+                    # and patch backupus datetime also
+                    mock_date2.now.return_value = now
+                    mock_date2.side_effect = lambda *args, **kw: orig_datetime(
+                        *args, **kw
+                    )
+                    return dummy._parse_local_time_specs(spec)[0]
+
+        spec = "22-02"
+        now = self._now()  # midnight today
+
+        log.debug("Pre interval")
+        now = now.replace(hour=21)  # fake now at today@22:00
+        # start at 23:00 today and end at 02:00 tomorrow
+        parsed = _parse_spec()
+        expected = (
+            now.replace(hour=22).astimezone(timezone.utc),
+            now.replace(hour=2).astimezone(timezone.utc)
+            + timedelta(days=1, microseconds=-1),
+        )
+        log.debug(
+            f"\nNow   : {now} == {now.astimezone(timezone.utc)}\nParsed: {parsed}\nExpect: {expected}"
+        )
+        self.assertEqual(parsed, expected)
+
+        log.debug("Mid interval, pre-midnight")
+        now = now.replace(hour=23)  # fake now at today@23
+        # started at 22:00 today and end at 02:00 tomorrow
+        parsed = _parse_spec()
+        expected = (
+            now.replace(hour=22).astimezone(timezone.utc),
+            now.replace(hour=2).astimezone(timezone.utc)
+            + timedelta(days=1, microseconds=-1),
+        )
+        log.debug(
+            f"\nNow   : {now} == {now.astimezone(timezone.utc)}\nParsed: {parsed}\nExpect: {expected}"
+        )
+        self.assertEqual(parsed, expected)
+
+        log.debug("Mid interval, post-midnight")
+        now = now.replace(hour=1)  # fake now at today@01:00
+        # started at 22:00 yesterday and end at 02:00 today
+        parsed = _parse_spec()
+        expected = (
+            now.replace(hour=22).astimezone(timezone.utc) - timedelta(days=1),
+            now.replace(hour=2).astimezone(timezone.utc) + timedelta(microseconds=-1),
+        )
+        log.debug(
+            f"\nNow   : {now} == {now.astimezone(timezone.utc)}\nParsed: {parsed}\nExpect: {expected}"
+        )
+        self.assertEqual(parsed, expected)
+
+        log.debug("Past interval")
+        now = now.replace(hour=3)  # fake now at today@3:00
+        # start at 22:00 today and end at 02:00 tomorrow
+        parsed = _parse_spec()
+        expected = (
+            now.replace(hour=22).astimezone(timezone.utc),
+            now.replace(hour=2).astimezone(timezone.utc)
+            + timedelta(days=1, microseconds=-1),
+        )
+        log.debug(
+            f"\nNow   : {now} == {now.astimezone(timezone.utc)}\nParsed: {parsed}\nExpect: {expected}"
+        )
+        self.assertEqual(parsed, expected)
+
     def test_parse_valid_time_specs(self):
         """Tests parsing of multiple valid entries"""
         dummy = Dummy(ret_rules=[RetentionRule(min_age=10, count=1)])
@@ -346,8 +423,8 @@ class AllowedTimesParsingTests(unittest.TestCase):
             "12-",  # unclosed range
             "33-11",  # invalid hour
             "12:94-13:44",  # invalid minutes
-            "5-3",  # start > end
-            "03-02:59",  # start > end
+            #            "15-13",  # start > end
+            #            "03-02:59",  # start > end
             "2:33",  # full hour spec with minutes
             "3-3",  # start == end
             "3-03:00",  # start == end
