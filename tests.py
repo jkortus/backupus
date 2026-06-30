@@ -1,3 +1,4 @@
+import os
 import sys
 import unittest
 import logging
@@ -12,6 +13,9 @@ from unittest.mock import patch
 logging.basicConfig()
 log = logging.getLogger(__name__)
 log.setLevel(logging.ERROR)
+if os.environ.get("TEST_DEBUG") is not None:
+    log.setLevel(logging.DEBUG)
+    backupus.log.setLevel(logging.DEBUG)
 
 
 class Dummy(BackupModule):
@@ -341,9 +345,9 @@ class AllowedTimesParsingTests(unittest.TestCase):
             "44",  # invalid hour
             "12-",  # unclosed range
             "33-11",  # invalid hour
-            "12:94-13:44"  # invalid minutes
+            "12:94-13:44",  # invalid minutes
             "5-3",  # start > end
-            "03-02:59"  # start > end
+            "03-02:59",  # start > end
             "2:33",  # full hour spec with minutes
             "3-3",  # start == end
             "3-03:00",  # start == end
@@ -355,7 +359,7 @@ class AllowedTimesParsingTests(unittest.TestCase):
         ]
         for spec in invalid_specs:
             log.debug(f"Testing invalid spec: {spec}")
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError, msg=f"'{spec}' not parsed as invalid."):
                 dummy._parse_local_time_specs(spec)
 
 
@@ -365,4 +369,7 @@ if __name__ == "__main__":
         backupus.log.setLevel(logging.DEBUG)
         log.setLevel(logging.DEBUG)
         sys.argv.pop(sys.argv.index("--debug"))
+    if os.environ.get("TEST_DEBUG") is not None:
+        log.setLevel(logging.DEBUG)
+        backupus.log.setLevel(logging.DEBUG)
     unittest.main()
