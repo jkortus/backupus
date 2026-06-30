@@ -981,218 +981,231 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
 
 
 # ruff: disable[T201]
-def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
-    """main function for command line call"""
+def main_show(instances: list[BackupModule], *, show_unknown: bool = False) -> bool:
+    """processes show command from main routine"""
+    error_exit = False
+    for instance in instances:
+        try:
+            result = instance.retention_process()
+            print(f"{instance}:")
+            for k, v in result.mapping.items():
+                print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
+            if show_unknown:
+                print("\t--- Uknown backups, excluded from automation ---")
+                unknowns = [
+                    backup
+                    for backup in instance.get_current_backups(include_unknown=True)
+                    if backup.timestamp
+                    == datetime.max.replace(microsecond=0, tzinfo=timezone.utc)
+                ]
+                for unknown in unknowns:
+                    print(f"\t{unknown.name}: [uknown/manual]")
+            if result.seconds_to_new_backup < 0:
+                delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
+                new_date = datetime.now().astimezone().replace(microsecond=0) - delta
+                print(
+                    f"New backup OVERDUE by (hh:mm:ss) {delta} "
+                    f"(scheduled at {new_date}). Backup NOW!"
+                )
+            else:
+                delta = timedelta(seconds=int(result.seconds_to_new_backup))
+                new_date = datetime.now().astimezone().replace(microsecond=0) + delta
+                print(
+                    f"New backup due in (hh:mm:ss): {delta}. "
+                    f"Scheduled local time: {new_date}"
+                )
+        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
+            err_print(f"ERROR: {e}")
+            error_exit = True
+    return error_exit
 
-    def show(*, show_unknown: bool = False) -> None:
-        nonlocal error_exit
-        for instance in instances:
-            try:
-                result = instance.retention_process()
-                print(f"{instance}:")
-                for k, v in result.mapping.items():
-                    print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
-                if show_unknown:
-                    print("\t--- Uknown backups, excluded from automation ---")
-                    unknowns = [
-                        backup
-                        for backup in instance.get_current_backups(include_unknown=True)
-                        if backup.timestamp
-                        == datetime.max.replace(microsecond=0, tzinfo=timezone.utc)
-                    ]
-                    for unknown in unknowns:
-                        print(f"\t{unknown.name}: [uknown/manual]")
-                if result.seconds_to_new_backup < 0:
-                    delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
-                    new_date = (
-                        datetime.now().astimezone().replace(microsecond=0) - delta
-                    )
-                    print(
-                        f"New backup OVERDUE by (hh:mm:ss) {delta} "
-                        f"(scheduled at {new_date}). Backup NOW!"
-                    )
-                else:
-                    delta = timedelta(seconds=int(result.seconds_to_new_backup))
-                    new_date = (
-                        datetime.now().astimezone().replace(microsecond=0) + delta
-                    )
-                    print(
-                        f"New backup due in (hh:mm:ss): {delta}. "
-                        f"Scheduled local time: {new_date}"
-                    )
-            except (
-                Exception  # noqa: BLE001
-            ) as e:  # pylint: disable=broad-exception-caught
-                log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                err_print(f"ERROR: {e}")
-                error_exit = True
 
-    def new_backup_forced() -> None:
-        return new_backup(suffix="forced")
+def main_new_backup(instances: list[BackupModule], args: argparse.Namespace) -> bool:
+    """processing the new command from main function"""
+    error_exit = False
+    suffix = args.suffix
+    print(f"Checking the need of new backups in {len(instances)} configurations...")
+    for instance in instances:
+        try:
+            result = instance.retention_process()
+            if result.seconds_to_new_backup <= 0 or suffix != "":
+                if suffix != "":
+                    print(f"{instance} new backup forced due to suffix usage.")
+                    instance.create_fresh_backup(suffix=suffix)
+                else:  # no suffix
+                    # check allowed times
+                    if instance.allowed_local_times:
+                        now = datetime.now(tz=timezone.utc)
+                        for start, end in instance.allowed_local_times:
+                            log.debug(
+                                f"Allowed times: now={now}, start={start}, end={end}"
+                            )
+                            if start <= now <= end:
+                                log.debug("Allowed times: backup allowed to run.")
+                                break
+                        else:
+                            log.error(
+                                f"New backup of {instance} not allowed at this "
+                                f"time (current time not in allowed times interval)."
+                            )
+                            break  # for instance in instances
+                    print(f"{instance} requires new backup. Executing...")
+                    instance.create_fresh_backup(suffix=suffix)
 
-    def new_backup(*, suffix: str = "") -> None:
-        nonlocal error_exit
-        print(f"Checking the need of new backups in {len(instances)} configurations...")
-        for instance in instances:
-            try:
-                result = instance.retention_process()
-                if result.seconds_to_new_backup <= 0 or suffix != "":
-                    if suffix != "":
-                        print(f"{instance} new backup forced due to suffix usage.")
-                        instance.create_fresh_backup(suffix=suffix)
-                    else:  # no suffix
-                        # check allowed times
-                        if instance.allowed_local_times:
-                            now = datetime.now(tz=timezone.utc)
-                            for start, end in instance.allowed_local_times:
-                                log.debug(
-                                    f"Allowed times: now={now}, start={start}, end={end}"
-                                )
-                                if start <= now <= end:
-                                    log.debug("Allowed times: backup allowed to run.")
-                                    break
-                            else:
-                                log.error(
-                                    f"New backup of {instance} not allowed at this "
-                                    f"time (current time not in allowed times interval)."
-                                )
-                                break  # for instance in instances
-                        print(f"{instance} requires new backup. Executing...")
-                        instance.create_fresh_backup(suffix=suffix)
-
-                    if not args.no_mark_latest:
-                        instance.mark_latest()
-                    print(f"{instance} Backup created.")
-                else:
-                    args.verbose and print(
-                        f"{instance} does not require new backup yet. "
-                        f"Another one needed in (hh:mm:ss) "
-                        f"{timedelta(seconds=int(result.seconds_to_new_backup))}"
-                    )
-            except (
-                Exception  # noqa: BLE001
-            ) as e:  # pylint: disable=broad-exception-caught
-                log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                err_print(f"ERROR: {e}")
-                error_exit = True
-        print("New backups processing finished.")
-
-    def purge() -> None:
-        nonlocal error_exit
-        print("Purging old backups...")
-        for instance in instances:
-            try:
-                result = instance.retention_process()
-                for nr, backup in enumerate(result.backups_to_delete):
-                    nr == 0 and print(f"{instance}:")
-                    print(f"\tdeleting {backup}")
-                    try:
-                        backup.delete()
-                    except (
-                        Exception  # noqa: BLE001
-                    ) as e:  # pylint: disable=broad-exception-caught
-                        err_print(f"Error while deleting {backup}: {e}.")
-                        error_exit = True
                 if not args.no_mark_latest:
                     instance.mark_latest()
-            except (
-                Exception  # noqa: BLE001
-            ) as e:  # pylint: disable=broad-exception-caught
-                log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                err_print(f"ERROR: {e}")
-                error_exit = True
-        print("Finished.")
+                print(f"{instance} Backup created.")
+            else:
+                args.verbose and print(
+                    f"{instance} does not require new backup yet. "
+                    f"Another one needed in (hh:mm:ss) "
+                    f"{timedelta(seconds=int(result.seconds_to_new_backup))}"
+                )
+        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
+            err_print(f"ERROR: {e}")
+            error_exit = True
+    print("New backups processing finished.")
+    return error_exit
 
-    def new_and_purge() -> None:
-        new_backup()
-        purge()
 
-    def print_zabbix_discovery() -> None:
-        print(zabbix_discovery(instances))
+def main_purge(instances: list[BackupModule], args: argparse.Namespace) -> bool:
+    """performs the "purge" command from main function"""
+    error_exit = False
+    print("Purging old backups...")
+    for instance in instances:
+        try:
+            result = instance.retention_process()
+            for nr, backup in enumerate(result.backups_to_delete):
+                nr == 0 and print(f"{instance}:")
+                print(f"\tdeleting {backup}")
+                try:
+                    backup.delete()
+                except (
+                    Exception  # noqa: BLE001
+                ) as e:  # pylint: disable=broad-exception-caught
+                    err_print(f"Error while deleting {backup}: {e}.")
+                    error_exit = True
+            if not args.no_mark_latest:
+                instance.mark_latest()
+        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
+            err_print(f"ERROR: {e}")
+            error_exit = True
+    print("Finished.")
+    return error_exit
 
-    def print_zabbix_monitor() -> None:
-        print(zabbix_monitor(instances))
 
-    command_handlers = {
-        "show": show,
-        "new": lambda: new_backup(suffix=args.suffix),
-        "force-new": new_backup_forced,
-        "purge": purge,
-        "new-and-purge": new_and_purge,
-        "zabbix-discovery": print_zabbix_discovery,
-        "zabbix-monitor": print_zabbix_monitor,
-        "show-all": lambda: show(show_unknown=True),
-    }
-    parser = get_parser(commands=list(command_handlers.keys()))
+def main_get_instances(  # noqa: C901, PLR0912, complexity OK
+    args: argparse.Namespace,
+) -> tuple[list[BackupModule], bool]:
+    """
+    Generates instances from supplied config files and returns them together
+    with error_exit for delayed non-blocking error signal
+    Helper for main function.
+    """
+    configs = []
+    instances: list[BackupModule] = []
+    error_exit = False
+    if args.config:
+        configs.append(args.config)
+    else:
+        if args.config_dir:
+            config_dir = args.config_dir
+        else:
+            log.debug(f"Searching for configuration in {DEFAULT_CONFIG_DIR}")
+            args.verbose and print(
+                f"Searching for configuration in {DEFAULT_CONFIG_DIR}"
+            )
+            config_dir = DEFAULT_CONFIG_DIR
+        configs.extend(
+            [
+                os.path.join(config_dir, _.name)
+                for _ in os.scandir(config_dir)
+                if _.is_file() and _.name.endswith(".toml")
+            ]
+        )
+    log.debug(f"Configs: {configs}")
+    if len(configs) == 0:
+        err_print(
+            "At least one of config or config-dir with config files must be specified."
+        )
+        sys.exit(1)
+
+    for config in configs:
+        try:
+            instances.extend(parse_config(config))
+        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
+            err_print(f"Invalid config {config}: {e}")
+            error_exit = True
+    if len(instances) == 0:
+        err_print("No valid configuration found.")
+        sys.exit(1)
+
+    if args.tags is not None:
+        tags = {_.strip() for _ in args.tags.split(",") if _.strip() != ""}  # set
+        if len(tags) == 0:
+            print("Tags must not be empty when specified.", file=sys.stderr)
+            sys.exit(1)
+        log.debug(f"Filtering using tags: {tags}")
+        filtered_instances = []
+        for instance in instances:
+            if tags & instance.tags:
+                log.debug(f"{instance} {instance.tags} matching {tags}")
+                filtered_instances.append(instance)
+            else:
+                log.debug(f"{instance} excluded, {instance.tags} not matching {tags}")
+        instances = filtered_instances
+        if len(instances) == 0:
+            print("No instances left after tag filters!", file=sys.stderr)
+            sys.exit(1)
+    return (instances, error_exit)
+
+
+def main() -> None:  # noqa: C901 - complexity is OK (for now)
+    """main function for command line call"""
+    parser = get_parser(
+        commands=[
+            "show",
+            "show-all",
+            "new",
+            "new-and-purge",
+            "purge",
+            "zabbix-discovery",
+            "zabbix-monitor",
+        ]
+    )
     args = parser.parse_args()
     if args.debug:
         log.setLevel(logging.DEBUG)
     error_exit = False
     try:
-        configs = []
-        instances: list[BackupModule] = []
-        if args.config:
-            configs.append(args.config)
-        else:
-            if args.config_dir:
-                config_dir = args.config_dir
-            else:
-                log.debug(f"Searching for configuration in {DEFAULT_CONFIG_DIR}")
-                args.verbose and print(
-                    f"Searching for configuration in {DEFAULT_CONFIG_DIR}"
-                )
-                config_dir = DEFAULT_CONFIG_DIR
-            configs.extend(
-                [
-                    os.path.join(config_dir, _.name)
-                    for _ in os.scandir(config_dir)
-                    if _.is_file() and _.name.endswith(".toml")
-                ]
-            )
-        log.debug(f"Configs: {configs}")
-        if len(configs) == 0:
-            err_print(
-                "At least one of config or config-dir with config files must be specified."
-            )
-            sys.exit(1)
+        instances, parse_error = main_get_instances(args)
+        error_exit = error_exit or parse_error
 
-        for config in configs:
-            try:
-                instances.extend(parse_config(config))
-            except (
-                Exception  # noqa: BLE001
-            ) as e:  # pylint: disable=broad-exception-caught
-                log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-                err_print(f"Invalid config {config}: {e}")
-                error_exit = True
-        if len(instances) == 0:
-            err_print("No valid configuration found.")
-            sys.exit(1)
+        match args.command:
+            case "show":
+                error_exit = main_show(instances, show_unknown=False)
+            case "show-all":
+                error_exit = main_show(instances, show_unknown=True)
+            case "new":
+                error_exit = main_new_backup(instances, args)
+            case "new-and-purge":
+                error_exit = main_new_backup(instances, args)
+                if not error_exit:
+                    error_exit = main_purge(instances, args)
+            case "purge":
+                error_exit = main_purge(instances, args)
+            case "zabbix-discovery":
+                print(zabbix_discovery(instances))
+            case "zabbix-monitor":
+                print(zabbix_monitor(instances))
 
-        handler = command_handlers.get(args.command)
-        if args.tags is not None:
-            tags = {_.strip() for _ in args.tags.split(",") if _.strip() != ""}  # set
-            if len(tags) == 0:
-                print("Tags must not be empty when specified.", file=sys.stderr)
+            case _:
+                err_print(f"Unknown command: {args.command}")
                 sys.exit(1)
-            log.debug(f"Filtering using tags: {tags}")
-            filtered_instances = []
-            for instance in instances:
-                if tags & instance.tags:
-                    log.debug(f"{instance} {instance.tags} matching {tags}")
-                    filtered_instances.append(instance)
-                else:
-                    log.debug(
-                        f"{instance} excluded, {instance.tags} not matching {tags}"
-                    )
-            instances = filtered_instances
-            if len(instances) == 0:
-                print("No instances left after tag filters!", file=sys.stderr)
-                sys.exit(1)
-        if handler is None:
-            err_print(f"Unknown command: {args.command}")
-            sys.exit(1)
-        handler()
 
     except Exception as e:  # pylint: disable=broad-exception-caught  # noqa: BLE001
         log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
@@ -1207,6 +1220,5 @@ def main() -> None:  # noqa: C901, PLR0915, PLR0912 - complexity is OK (for now)
 
 
 # ruff: enable[T201] // main
-
 if __name__ == "__main__":
     main()
