@@ -339,7 +339,10 @@ class BackupModule:
                     _start, _end = subspec.split("-")
                 except ValueError:
                     raise ValueError(f"Invalid spec: {subspec}") from None
-                if len(_start.split(":")) > 2 or len(_end.split(":")) > 2:
+                if (
+                    len(_start.split(":")) > 2  # noqa: PLR2004
+                    or len(_end.split(":")) > 2  # noqa: PLR2004
+                ):
                     raise ValueError(f"Invalid specs: {subspec}. Seconds not allowed.")
                 _start_hour = _start.split(":")[0]
                 try:
