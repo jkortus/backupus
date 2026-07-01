@@ -999,9 +999,12 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
 
 
 # ruff: disable[T201]
-def main_show(instances: list[BackupModule], *, show_unknown: bool = False) -> bool:
+def main_show(  # noqa: C901
+    instances: list[BackupModule], *, show_unknown: bool = False
+) -> bool:
     """processes show command from main routine"""
     error_exit = False
+    now = datetime.now(tz=timezone.utc)
     for instance in instances:
         try:
             result = instance.retention_process()
@@ -1020,18 +1023,34 @@ def main_show(instances: list[BackupModule], *, show_unknown: bool = False) -> b
                     print(f"\t{unknown.name}: [uknown/manual]")
             if result.seconds_to_new_backup < 0:
                 delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
-                new_date = datetime.now().astimezone().replace(microsecond=0) - delta
-                print(
-                    f"New backup OVERDUE by (hh:mm:ss) {delta} "
-                    f"(scheduled at {new_date}). Backup NOW!"
-                )
-            else:
-                delta = timedelta(seconds=int(result.seconds_to_new_backup))
-                new_date = datetime.now().astimezone().replace(microsecond=0) + delta
-                print(
-                    f"New backup due in (hh:mm:ss): {delta}. "
-                    f"Scheduled local time: {new_date}"
-                )
+                print(f"New backup OVERDUE by (hh:mm:ss) {delta} ")
+            delta = timedelta(seconds=int(result.seconds_to_new_backup))
+            new_date = datetime.now().astimezone().replace(microsecond=0) + delta
+            print(
+                f"New backup due in (hh:mm:ss): {delta}. "
+                f"Scheduled not sooner than {new_date} local time."
+            )
+            if instance.allowed_local_times:
+                allowed_times = sorted(instance.allowed_local_times, key=lambda x: x[0])
+                # adjust the intervals to scheduled day
+                if [_[0] >= new_date for _ in allowed_times]:
+                    delta_days = (new_date - now).days + 1
+                    allowed_times = [
+                        (
+                            _[0] + timedelta(days=delta_days),
+                            _[1] + timedelta(days=delta_days),
+                        )
+                        for _ in allowed_times
+                    ]
+                for interval in allowed_times:
+                    if interval[0] >= new_date:
+                        print(
+                            f"allowed_local_times adjusted time "
+                            f"not sooner than: {interval[0].astimezone()}"
+                        )
+                        break
+            print()
+
         except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
             log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
             err_print(f"ERROR: {e}")
