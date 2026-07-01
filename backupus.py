@@ -1012,15 +1012,19 @@ def main_show(  # noqa: C901
             for k, v in result.mapping.items():
                 print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
             if show_unknown:
-                print("\t--- Uknown backups, excluded from automation ---")
                 unknowns = [
                     backup
                     for backup in instance.get_current_backups(include_unknown=True)
                     if backup.timestamp
                     == datetime.max.replace(microsecond=0, tzinfo=timezone.utc)
                 ]
+                if not unknowns:
+                    print("\t --- no uknown backups ---")
+                else:
+                    print("\t--- Uknown backups, excluded from automation ---")
                 for unknown in unknowns:
                     print(f"\t{unknown.name}: [uknown/manual]")
+
             if result.seconds_to_new_backup < 0:
                 delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
                 print(f"New backup OVERDUE by (hh:mm:ss) {delta} ")
