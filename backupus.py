@@ -449,7 +449,7 @@ class BackupModule:
         log.warning(f"{self.__class__.__name__} does not implement mark_latests!")
 
     def __str__(self) -> str:
-        return f"{self.__class__.__name__}({self.label})"
+        return f"[{self.label}] - {self.__class__.__name__}"
 
 
 class Backup:
@@ -583,7 +583,7 @@ class BTRFSSnapshot(BackupModule):
         raise RuntimeError(msg)
 
     def __str__(self) -> str:
-        return f"{self.__class__.__name__}({self.label}:{self.volume})"
+        return f"[{self.label}] - {self.__class__.__name__}({self.volume})"
 
     def mark_latest(self) -> None:
         """marks the latest available backup with a symlink"""
@@ -752,7 +752,7 @@ class RsyncSnapshot(BackupModule):
             raise RuntimeError(msg) from e
 
     def __str__(self) -> str:
-        return f"{self.__class__.__name__}({self.label}:{self.source})"
+        return f"[{self.label}] - {self.__class__.__name__}({self.source})"
 
     def mark_latest(self) -> None:
         """marks the latest available backup with a symlink"""
