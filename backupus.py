@@ -1000,7 +1000,10 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
 
 # ruff: disable[T201]
 def main_show(  # noqa: C901
-    instances: list[BackupModule], *, show_unknown: bool = False
+    instances: list[BackupModule],
+    *,
+    show_unknown: bool = False,
+    overdue_only: bool = False,
 ) -> bool:
     """processes show command from main routine"""
     error_exit = False
@@ -1008,6 +1011,9 @@ def main_show(  # noqa: C901
     for instance in instances:
         try:
             result = instance.retention_process()
+            if overdue_only and result.seconds_to_new_backup >= 0:
+                log.debug(f"{instance} not overdue, skipping output.")
+                continue
             print(f"{instance}:")
             for k, v in result.mapping.items():
                 print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
@@ -1211,6 +1217,7 @@ def main() -> None:  # noqa: C901 - complexity is OK (for now)
         commands=[
             "show",
             "show-all",
+            "show-overdue",
             "new",
             "new-and-purge",
             "purge",
@@ -1231,6 +1238,8 @@ def main() -> None:  # noqa: C901 - complexity is OK (for now)
                 error_exit = main_show(instances, show_unknown=False)
             case "show-all":
                 error_exit = main_show(instances, show_unknown=True)
+            case "show-overdue":
+                error_exit = main_show(instances, overdue_only=True)
             case "new":
                 error_exit = main_new_backup(instances, args)
             case "new-and-purge":
