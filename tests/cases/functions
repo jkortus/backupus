@@ -8,11 +8,6 @@ export B=/home/core/backupus/backupus.py
 export BTRFS_MOUNTPOINT="/var/testing/btrfs"
 export RSYNC_ROOT="/var/testing/rsync"
 
-function log_error {
-    echo "$0: ERROR:" "$@" >&2
-    exit 1
-}
-
 function log {
     echo "$0:" "$@"
 }
@@ -22,13 +17,27 @@ function cd_local {
     cd -- "$(dirname -- $0)"
 }
 
-function supress_errors {
+function suppress_errors_if_not_debug {
+    [[ -z "$TEST_DEBUG" ]] && suppress_errors
+}
+
+function cancel_suppress_errors_if_not_debug {
+    [[ -z "$TEST_DEBUG" ]] && cancel_suppress_errors
+}
+
+function suppress_errors {
     exec 99>&2
     exec 2>/dev/null
 }
 
-function cancel_supress_errors {
-    exec 2>&99
+function cancel_suppress_errors {
+    exec 98>&2 # store current stderr FD and see if we had a redirection
+    exec 2>/dev/null # avoid 'Bad file descriptor in output'
+    if : <&99; then # test if we had previously a redirection (produces bad descriptor if not)
+        exec 2>&99 # restore it to value before redirection
+    else
+        exec 2>&98 # keep the current (we did not have any redirection from tests)
+    fi
 }
 
 function btrfs_setup {
@@ -54,11 +63,11 @@ function btrfs_setup_generic {
 function btrfs_teardown_generic {
     local source_file=$1
     local mount_point=$2
-    [[ -z "$TEST_DEBUG" ]] && supress_errors
+    [[ -z "$TEST_DEBUG" ]] && suppress_errors
     umount "$mount_point"
     rmdir "$mount_point"
     rm -f "$source_file"
-    [[ -z "$TEST_DEBUG" ]] && cancel_supress_errors
+    [[ -z "$TEST_DEBUG" ]] && cancel_suppress_errors
     return 0
 }
 
@@ -70,12 +79,17 @@ function rsync_setup {
 }
 
 function rsync_cleanup {
-    [[ -z "$TEST_DEBUG" ]] && supress_errors
+    [[ -z "$TEST_DEBUG" ]] && suppress_errors
     rm -rf "$RSYNC_ROOT"
-    [[ -z "$TEST_DEBUG" ]] && cancel_supress_errors
+    [[ -z "$TEST_DEBUG" ]] && cancel_suppress_errors
     return 0
 }
 
+function log_error {
+    cancel_suppress_errors
+    echo "$0: ERROR:" "$@" >&2
+    exit 1
+}
 
 
 

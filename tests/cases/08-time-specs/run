@@ -5,20 +5,20 @@ cd_local
 log "Testing valid config files..."
 for config in config-*.toml; do
     log "  testing $config"
-    [[ -z "$TEST_DEBUG" ]] && supress_errors
+    [[ -z "$TEST_DEBUG" ]] && suppress_errors
     $B --config $config show
     exit_code=$?
-    [[ -z "$TEST_DEBUG" ]] && cancel_supress_errors
+    [[ -z "$TEST_DEBUG" ]] && cancel_suppress_errors
     [[ $exit_code -ne 0 ]] && log_error "Incorrect exit code ($exit_code) returned for $config"
 done
 
 log "Testing invalid config files..."
 for config in bad-config-*.toml; do
     log "  testing $config"
-    [[ -z "$TEST_DEBUG" ]] && supress_errors
+    [[ -z "$TEST_DEBUG" ]] && suppress_errors
     $B --config $config show
     exit_code=$?
-    [[ -z "$TEST_DEBUG" ]] && cancel_supress_errors
+    [[ -z "$TEST_DEBUG" ]] && cancel_suppress_errors
     [[ $exit_code -eq 0 ]] && log_error "Incorrect exit code ($exit_code) returned for $config"
 done
 
