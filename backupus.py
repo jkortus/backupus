@@ -1042,6 +1042,7 @@ def main_show(  # noqa: C901, PLR0912
                 delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
                 print(f"New backup OVERDUE by (hh:mm:ss) {delta} ")
             else:
+                delta = timedelta(seconds=int(result.seconds_to_new_backup))
                 print(f"New backup due in (hh:mm:ss): {delta}. ")
             delta = timedelta(seconds=int(result.seconds_to_new_backup))
             new_date = datetime.now().astimezone().replace(microsecond=0) + delta
