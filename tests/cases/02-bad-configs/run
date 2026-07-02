@@ -11,5 +11,8 @@ for config in *.toml; do
     [[ -z "$TEST_DEBUG" ]] && cancel_suppress_errors
     [[ $exit_code -eq 0 ]] && log_error "Incorrect exit code ($exit_code) returned for $config"
 done
+[[ -z "$TEST_DEBUG" ]] && suppress_errors
+$B --config-dir dir show && log_error "Incorrect exit code ($?) returned for bad config dir"
+[[ -z "$TEST_DEBUG" ]] && cancel_suppress_errors
 
 exit 0 # log_error would have exited before if anything was wrong
