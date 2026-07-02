@@ -5,12 +5,16 @@ cd_local
 log "Running without arguments exits non-zero"
 $B && log_error "Incorrect exit code returned"
 log "Running with --help exists zero"
+suppress_errors_if_not_debug
 $B --help >/dev/null || log_error "Incorrect exit code for --help"
+cancel_suppress_errors_if_not_debug
 log "Running with --config"
 $B --config ./config.toml show || log_error "Execution with --config failed"
 log "Running with --config-dir ."
 $B --config-dir . show || log_error "Execution with --config-dir failed"
 log "Running unknown command"
+suppress_errors_if_not_debug
 $B --config-dir . nonsensical-command && log_error "Execution with bad command must fail"
+cancel_suppress_errors_if_not_debug
 
 exit 0 # clear the error exit from the last command

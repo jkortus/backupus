@@ -3,6 +3,9 @@
 cd_local
 rsync_setup
 
+# Note: similar test cases as in btrfs, but not all of may be replicated here
+# if they do not depend on module specific behavior
+
 echo "sample data" > "$RSYNC_ROOT/origin/test-file"
 destination="$RSYNC_ROOT/destination"
 

@@ -12,8 +12,10 @@ backup_name=$($B --config ./btrfs.toml show-all | grep x-test | sed 's/[ \t]*\(.
 if [[ "$backup_name" = "" ]]; then
     log_error "Unable to find newly created backup!"
 fi
+suppress_errors_if_not_debug
 $B --config-dir ./bad-config delete "backup-example/$backup_name" && log_error "Deleting a backup using a config with duplicit section labels must fail."
 $B --config ./btrfs.toml delete "backup-example/more/special/chars" && log_error "Using special separation char ('/') multiple times must fail."
+cancel_suppress_errors_if_not_debug
 
 $B --config ./btrfs.toml delete "backup-example/$backup_name" || log_error "Failed to delete the backup"
 $B --config ./btrfs.toml delete "backup-example/$backup_name" && log_error "Deleting a non-existent backup should fail"
