@@ -47,6 +47,7 @@ if os.environ.get("TEST_DEBUG") is not None:
 TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 DEFAULT_CONFIG_DIR = "/etc/backupus.d"
 LATEST_SYMLINK_NAME = "latest"
+SECTION_NAME_RESERVED_CHAR = "/"  # used as a separator module/backup-path
 
 
 def enforce_types(func: Callable[..., Any]) -> Any:  # noqa: ANN401, allow Any
@@ -961,6 +962,12 @@ def get_parser(commands: list[str]) -> argparse.ArgumentParser:
         metavar="COMMAND",
         help=f"Command must be one of: {', '.join(commands)}",
     )
+    parser.add_argument(
+        "extra_args",
+        metavar="EXTRA ARGS",
+        help="Extra data/args for COMMAND",
+        nargs="*",
+    )
 
     return parser
 
@@ -999,7 +1006,7 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
 
 
 # ruff: disable[T201]
-def main_show(  # noqa: C901
+def main_show(  # noqa: C901, PLR0912
     instances: list[BackupModule],
     *,
     show_unknown: bool = False,
@@ -1210,7 +1217,70 @@ def main_get_instances(  # noqa: C901, PLR0912, complexity OK
     return (instances, error_exit)
 
 
-def main() -> None:  # noqa: C901 - complexity is OK (for now)
+def main_delete(  # noqa: C901
+    instances: list[BackupModule], args: argparse.Namespace
+) -> bool:
+    """Deletes a backup"""
+    backups_to_delete = args.extra_args
+    backup_map = {}
+    error_exit = False
+    for instance in instances:
+        backups = instance.get_current_backups(include_unknown=True)
+        if backup_map.get(instance.label) is not None:
+            err_print(
+                f"ERROR: duplicit backup label detected: {instance.label}. Aborting.",
+            )
+            sys.exit(3)
+        if SECTION_NAME_RESERVED_CHAR in instance.label:
+            err_print(
+                f"ERROR: {SECTION_NAME_RESERVED_CHAR} not allowed in "
+                f"backup label: {instance.label}. Aborting.",
+            )
+            sys.exit(3)
+        backup_map[instance.label] = backups
+    log.debug(f"backup_map: {backup_map}")
+    if len(args.extra_args) == 0:
+        err_print("Deleting requires at least one label/backup argument.")
+        error_exit = True
+        return error_exit  # noqa: RET504
+    print(f"Deleting: \n\t{'\n\t'.join(backups_to_delete)}")
+    for arg in args.extra_args:
+        log.debug(f"Deleting {arg}")
+        try:
+            label, backup_str = arg.split(SECTION_NAME_RESERVED_CHAR)
+        except ValueError:
+            err_print(
+                f"ERROR: Invalid argument: {arg}. Could not determine label/backup separation."
+            )
+            error_exit = True
+            continue
+        log.debug(f"Deleting label:{label} backup:{backup_str}")
+        if backup_map.get(label) is None:
+            err_print(f"ERROR: Backup module with label {label} was not found!")
+            error_exit = True
+            continue
+        backups = [_ for _ in backup_map.get(label) if _.name == backup_str]
+        if not backups:
+            err_print(f"ERROR: Backup {backup_str} not found under module {label}")
+            error_exit = True
+            continue
+        if len(backups) > 1:
+            # more like a safeguard, this should really not happen
+            err_print(
+                f"Found multiple instances of {backup_str} under {label}!"
+                f" This should never happen and must be a serious bug!!"
+            )
+            error_exit = True
+            continue
+        print(f"Deleting {label}{SECTION_NAME_RESERVED_CHAR}{backup_str}")
+        backups[0].delete()
+    print("Deleting finished.")
+    if error_exit:
+        err_print("Errors encountered during processing, exit will be non-zero.")
+    return error_exit
+
+
+def main() -> None:  # noqa: C901, PLR0912
     """main function for command line call"""
     parser = get_parser(
         commands=[
@@ -1222,6 +1292,7 @@ def main() -> None:  # noqa: C901 - complexity is OK (for now)
             "purge",
             "zabbix-discovery",
             "zabbix-monitor",
+            "delete",
         ]
     )
     args = parser.parse_args()
@@ -1251,7 +1322,8 @@ def main() -> None:  # noqa: C901 - complexity is OK (for now)
                 print(zabbix_discovery(instances))
             case "zabbix-monitor":
                 print(zabbix_monitor(instances))
-
+            case "delete":
+                error_exit = main_delete(instances, args)
             case _:
                 err_print(f"Unknown command: {args.command}")
                 sys.exit(1)

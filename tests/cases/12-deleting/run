@@ -1,0 +1,40 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+btrfs_setup
+log "Testing deleting of backups"
+
+$B --config ./bad-config-invalid-section-label.toml delete ab/cd && log_error "Config with sepecial chars in [section] must fail!"
+
+$B --config ./btrfs.toml --suffix x-test new || log_error "Failed to create new backup"
+# sed remove all space/tabs, keep everything until the last ":", replace with what was kept
+backup_name=$($B --config ./btrfs.toml show-all | grep x-test | sed 's/[ \t]*\(.*\):.*/\1/') 
+if [[ "$backup_name" = "" ]]; then
+    log_error "Unable to find newly created backup!"
+fi
+$B --config-dir ./bad-config delete "backup-example/$backup_name" && log_error "Deleting a backup using a config with duplicit section labels must fail."
+$B --config ./btrfs.toml delete "backup-example/more/special/chars" && log_error "Using special separation char ('/') multiple times must fail."
+
+$B --config ./btrfs.toml delete "backup-example/$backup_name" || log_error "Failed to delete the backup"
+$B --config ./btrfs.toml delete "backup-example/$backup_name" && log_error "Deleting a non-existent backup should fail"
+
+$B --config ./btrfs.toml delete "backup-nonexistent/-----" && log_error "Deleting from non-existent module must fail"
+
+btrfs_teardown
+
+rsync_setup
+$B --config ./rsync.toml --suffix x-test new || log_error "Failed to create new backup"
+# sed remove all space/tabs, keep everything until the last ":", replace with what was kept
+backup_name=$($B --config ./rsync.toml show-all | grep x-test | sed 's/[ \t]*\(.*\):.*/\1/') 
+if [[ "$backup_name" = "" ]]; then
+    log_error "Unable to find newly created backup!"
+fi
+# all module non-specific errors already tested in btrfs above are not repeated
+$B --config ./rsync.toml delete "backup-example/$backup_name" || log_error "Failed to delete the backup"
+$B --config ./rsync.toml delete "backup-example/$backup_name" && log_error "Deleting a non-existent backup should fail"
+
+rsync_cleanup
+exit 0 # don't retain error exit from previous commands
+
+
+
