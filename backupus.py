@@ -1034,12 +1034,11 @@ def main_show(  # noqa: C901
             if result.seconds_to_new_backup < 0:
                 delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
                 print(f"New backup OVERDUE by (hh:mm:ss) {delta} ")
+            else:
+                print(f"New backup due in (hh:mm:ss): {delta}. ")
             delta = timedelta(seconds=int(result.seconds_to_new_backup))
             new_date = datetime.now().astimezone().replace(microsecond=0) + delta
-            print(
-                f"New backup due in (hh:mm:ss): {delta}. "
-                f"Scheduled not sooner than {new_date} local time."
-            )
+            print(f"Scheduled not sooner than {new_date} local time.")
             if instance.allowed_local_times:
                 allowed_times = sorted(instance.allowed_local_times, key=lambda x: x[0])
                 # adjust the intervals to scheduled day
