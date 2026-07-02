@@ -1153,7 +1153,7 @@ def main_purge(instances: list[BackupModule], args: argparse.Namespace) -> bool:
 
 def main_get_instances(  # noqa: C901, PLR0912, complexity OK
     args: argparse.Namespace,
-) -> tuple[list[BackupModule], bool]:
+) -> list[BackupModule]:
     """
     Generates instances from supplied config files and returns them together
     with error_exit for delayed non-blocking error signal
@@ -1161,7 +1161,6 @@ def main_get_instances(  # noqa: C901, PLR0912, complexity OK
     """
     configs = []
     instances: list[BackupModule] = []
-    error_exit = False
     if args.config:
         configs.append(args.config)
     else:
@@ -1189,15 +1188,29 @@ def main_get_instances(  # noqa: C901, PLR0912, complexity OK
 
     for config in configs:
         try:
-            instances.extend(parse_config(config))
+            new_instances = parse_config(config)
+            for label in [_.label for _ in new_instances]:
+                if label in [_.label for _ in instances]:
+                    err_print(
+                        f"Previously used label found in {config}: {label}. "
+                        f"Labels must be unique across all configs."
+                    )
+                    sys.exit(1)
+                if SECTION_NAME_RESERVED_CHAR in label:
+                    err_print(
+                        f"Invalid label: {label} in {config}. "
+                        f"'{SECTION_NAME_RESERVED_CHAR}' not allowed in section labels."
+                    )
+                    sys.exit(1)
+            instances.extend(new_instances)
         except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
             log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
             err_print(f"Invalid config {config}: {e}")
-            error_exit = True
+            sys.exit(1)
     if len(instances) == 0:
         err_print("No valid configuration found.")
         sys.exit(1)
-
+    # detect duplicit section names accross configs
     if args.tags is not None:
         tags = {_.strip() for _ in args.tags.split(",") if _.strip() != ""}  # set
         if len(tags) == 0:
@@ -1215,7 +1228,7 @@ def main_get_instances(  # noqa: C901, PLR0912, complexity OK
         if len(instances) == 0:
             print("No instances left after tag filters!", file=sys.stderr)
             sys.exit(1)
-    return (instances, error_exit)
+    return instances
 
 
 def main_delete(  # noqa: C901
@@ -1301,8 +1314,7 @@ def main() -> None:  # noqa: C901, PLR0912
         log.setLevel(logging.DEBUG)
     error_exit = False
     try:
-        instances, parse_error = main_get_instances(args)
-        error_exit = error_exit or parse_error
+        instances = main_get_instances(args)
 
         match args.command:
             case "show":
