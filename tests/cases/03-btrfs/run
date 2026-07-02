@@ -5,8 +5,13 @@ btrfs_setup
 log "Testing basic btrfs snapshot"
 
 $B --config ./config.toml new || log_error "Failed to create new backup"
+$B --config ./config.toml show || log_error "Show command failed, exit code is non-zero"
 $B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not showing up"
 sleep 2
+# verify overdue backups are shown
+$B --config ./config.toml show-overdue | grep backup-example || log_error "Overdue backup is not showing up"
+# same config as above, just with longer expiration times
+$B --config ./config-longterm.toml show-overdue | grep backup-example && log_error "Not overdue backup is showing up in show-overdue"
 $B --config ./config.toml new || log_error "Failed to create new backup"
 # there will be 1x 1sec and 1x 'to be deleted'
 $B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not showing up"
