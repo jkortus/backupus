@@ -1007,14 +1007,13 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
 
 # ruff: disable[T201]
 def main_show(  # noqa: C901, PLR0912
-    instances: list[BackupModule],
-    *,
-    show_unknown: bool = False,
-    overdue_only: bool = False,
+    instances: list[BackupModule], args: argparse.Namespace
 ) -> bool:
     """processes show command from main routine"""
     error_exit = False
     now = datetime.now(tz=timezone.utc)
+    overdue_only = args.command == "show-overdue"
+    show_unknown = args.command == "show-all"
     for instance in instances:
         try:
             result = instance.retention_process()
@@ -1318,11 +1317,11 @@ def main() -> None:  # noqa: C901, PLR0912
 
         match args.command:
             case "show":
-                error_exit = main_show(instances, show_unknown=False)
+                error_exit = main_show(instances, args)
             case "show-all":
-                error_exit = main_show(instances, show_unknown=True)
+                error_exit = main_show(instances, args)
             case "show-overdue":
-                error_exit = main_show(instances, overdue_only=True)
+                error_exit = main_show(instances, args)
             case "new":
                 error_exit = main_new_backup(instances, args)
             case "new-and-purge":
