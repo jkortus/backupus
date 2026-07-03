@@ -18,6 +18,19 @@ $B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not 
 $B --config ./config.toml show | grep -q 'to be deleted' || log_error "Old backup not marked for deletion"
 $B --config ./config.toml purge || log_error "Failed purging old backups"
 
+# more show checks
+# show with no limits must display both examples
+$B --config ./config-multi.toml show | grep -q 'example-a' || log_error "example-a not shown"
+$B --config ./config-multi.toml show | grep -q 'example-b' || log_error "example-b not shown"
+# show with limit must show one and not the other
+$B --config ./config-multi.toml show backup-example-a | grep -q 'example-a' || log_error "example-a not shown"
+$B --config ./config-multi.toml show backup-example-a | grep -q 'example-b' && log_error "example-b not filtered out"
+# show with both must show both
+$B --config ./config-multi.toml show backup-example-a backup-example-b | grep -q 'example-a' || log_error "example-a missing in multi-arg show"
+$B --config ./config-multi.toml show backup-example-a backup-example-b | grep -q 'example-b' || log_error "example-b missing in multi-arg show"
+# show with non-existing instance must fail
+$B --config ./config-multi.toml show backup-nonexistent && log_error "show of non-existent instance must fail"
+
 # check after purge
 # new backup present, even if expired, the last one must remain
 $B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not showing up"

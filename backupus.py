@@ -1006,7 +1006,7 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
 
 
 # ruff: disable[T201]
-def main_show(  # noqa: C901, PLR0912
+def main_show(  # noqa: C901, PLR0912, PLR0915, complexity ok
     instances: list[BackupModule], args: argparse.Namespace
 ) -> bool:
     """processes show command from main routine"""
@@ -1014,8 +1014,24 @@ def main_show(  # noqa: C901, PLR0912
     now = datetime.now(tz=timezone.utc)
     overdue_only = args.command == "show-overdue"
     show_unknown = args.command == "show-all"
+    show_only = []
+    if args.extra_args:
+        show_only = args.extra_args
+        log.debug(f"Showing only: {show_only}")
+    missing_instances = [_ for _ in show_only if _ not in [_.label for _ in instances]]
+    if missing_instances:
+        err_print(
+            f"Instances not found in configuration: {' '.join(missing_instances)}"
+        )
+        sys.exit(1)
     for instance in instances:
         try:
+            if show_only and instance.label not in show_only:
+                log.debug(
+                    f"{instance.label} configured but ignored "
+                    f"due to user limit: {show_only}"
+                )
+                continue
             result = instance.retention_process()
             if overdue_only and result.seconds_to_new_backup >= 0:
                 log.debug(f"{instance} not overdue, skipping output.")
