@@ -1,0 +1,7 @@
+[backup-example-long]
+module = "BTRFSSnapshot"
+volume = "/var/testing/btrfs"
+snapshots_dir = "/var/testing/btrfs/snapshots"
+ret_rules = [
+    {name="1M", min_age="1M", count=1},
+]
