@@ -1020,7 +1020,7 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity ok
 ) -> bool:
     """processes show command from main routine"""
     error_exit = False
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now().astimezone().replace(microsecond=0)
     overdue_only = args.command == "show-overdue"
     show_unknown = args.command == "show-all"
     show_only = []
