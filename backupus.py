@@ -958,6 +958,15 @@ def get_parser(commands: list[str]) -> argparse.ArgumentParser:
         "--debug", help="Debug output", action="store_true", default=False
     )
     parser.add_argument(
+        "--force",
+        help="Forces an action despite it being normally not done. "
+        "Like creating a new backup despite not allowed at that time. "
+        "Does not force a new backup without --suffix if it not yet due.",
+        default=False,
+        required=False,
+        action="store_true",
+    )
+    parser.add_argument(
         "command",
         metavar="COMMAND",
         help=f"Command must be one of: {', '.join(commands)}",
@@ -1127,12 +1136,37 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity ok
     return error_exit
 
 
-def main_new_backup(instances: list[BackupModule], args: argparse.Namespace) -> bool:
+def main_new_backup(  # noqa: C901, PLR0912 # complexity ok
+    instances: list[BackupModule], args: argparse.Namespace
+) -> bool:
     """processing the new command from main function"""
     error_exit = False
     suffix = args.suffix
-    print(f"Checking the need of new backups in {len(instances)} configurations...")
+    chosen_instances = []
+    if args.extra_args:
+        chosen_instances = args.extra_args
+    missing_instances = [
+        _ for _ in chosen_instances if _ not in [_.label for _ in instances]
+    ]
+    if missing_instances:
+        err_print(
+            f"Instances not found in configuration: {' '.join(missing_instances)}"
+        )
+        sys.exit(1)
+    if not chosen_instances:
+        print(f"Checking the need of new backups in {len(instances)} configurations...")
+    else:
+        print(
+            f"Checking {len(chosen_instances)} out of "
+            f"{len(instances)} configured instances on user request."
+        )
     for instance in instances:
+        if chosen_instances and instance.label not in chosen_instances:
+            log.debug(
+                f"{instance.label} configured but "
+                f"ignored due to user limits {chosen_instances}"
+            )
+            continue
         try:
             result = instance.retention_process()
             if result.seconds_to_new_backup <= 0 or suffix != "":
@@ -1141,9 +1175,16 @@ def main_new_backup(instances: list[BackupModule], args: argparse.Namespace) -> 
                     instance.create_fresh_backup(suffix=suffix)
                 else:  # no suffix
                     # check allowed times
-                    if instance.allowed_local_times:
+                    if instance.allowed_local_times or args.force:
                         now = datetime.now(tz=timezone.utc)
                         for start, end in instance.allowed_local_times:
+                            if args.force:
+                                print(
+                                    "Forcing new backup on user request "
+                                    "and ignoring allowed_local_times!"
+                                )
+                                log.debug("Allowed local times ignored due to --force")
+                                break
                             log.debug(
                                 f"Allowed times: now={now}, start={start}, end={end}"
                             )
@@ -1151,7 +1192,7 @@ def main_new_backup(instances: list[BackupModule], args: argparse.Namespace) -> 
                                 log.debug("Allowed times: backup allowed to run.")
                                 break
                         else:
-                            log.info(
+                            print(
                                 f"New backup of {instance} not allowed at this "
                                 f"time (current time not in allowed times interval)."
                             )

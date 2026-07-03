@@ -1,14 +1,14 @@
 [backup-example-a]
 module = "BTRFSSnapshot"
 volume = "/var/testing/btrfs"
-snapshots_dir = "/var/testing/btrfs/snapshots"
+snapshots_dir = "/var/testing/btrfs/snapshots-a"
 ret_rules = [
     {name="1sec", min_age=1, count=1},
 ]
 [backup-example-b]
 module = "BTRFSSnapshot"
 volume = "/var/testing/btrfs"
-snapshots_dir = "/var/testing/btrfs/snapshots"
+snapshots_dir = "/var/testing/btrfs/snapshots-b"
 ret_rules = [
     {name="1sec", min_age=1, count=1},
 ]

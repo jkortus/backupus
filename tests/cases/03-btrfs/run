@@ -19,6 +19,9 @@ $B --config ./config.toml show | grep -q 'to be deleted' || log_error "Old backu
 $B --config ./config.toml purge || log_error "Failed purging old backups"
 
 # more show checks
+# required dirs for config-multi instances
+mkdir /var/testing/btrfs/snapshots-a/
+mkdir /var/testing/btrfs/snapshots-b/
 # show with no limits must display both examples
 $B --config ./config-multi.toml show | grep -q 'example-a' || log_error "example-a not shown"
 $B --config ./config-multi.toml show | grep -q 'example-b' || log_error "example-b not shown"
@@ -52,3 +55,49 @@ $B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not 
 $B --config ./config.toml show | grep -q 'to be deleted' && log_error "Old backup not deleted"
 
 btrfs_teardown
+btrfs_setup
+# test new command extra args to limit the instances
+# special case dirs are not automatically created
+mkdir /var/testing/btrfs/snapshots-a/
+mkdir /var/testing/btrfs/snapshots-b/
+$B --config ./config-multi.toml new backup-example-a || log_error "new command limited to instance failed"
+# verify that we have the latest symlink in example-a and not in example-b
+[[ -e /var/testing/btrfs/snapshots-a/latest ]] || log_error "example-a backup was not created"
+[[ -e /var/testing/btrfs/snapshots-b/latest ]] && log_error "example-b backup was created while it should have been skipped"
+
+btrfs_teardown
+btrfs_setup
+# special case dirs are not automatically created
+mkdir /var/testing/btrfs/snapshots-a/
+mkdir /var/testing/btrfs/snapshots-b/
+# run both now
+$B --config ./config-multi.toml new backup-example-a backup-example-b || log_error "new command limited to instances failed"
+# verify that we have the latest symlink in both example-a and in example-b
+[[ -e /var/testing/btrfs/snapshots-a/latest ]] || log_error "example-a backup was not created"
+[[ -e /var/testing/btrfs/snapshots-b/latest ]] || log_error "example-b backup was created while it should have been skipped"
+
+btrfs_teardown
+btrfs_setup
+# special case dirs are not automatically created
+mkdir /var/testing/btrfs/snapshots-a/
+mkdir /var/testing/btrfs/snapshots-b/
+# the same for new-and-purge
+$B --config ./config-multi.toml new-and-purge backup-example-a || log_error "new-and-purge command limited to instance failed"
+# verify that we have the latest symlink in example-a and not in example-b
+[[ -e /var/testing/btrfs/snapshots-a/latest ]] || log_error "example-a backup was not created"
+[[ -e /var/testing/btrfs/snapshots-b/latest ]] && log_error "example-b backup was created while it should have been skipped"
+
+btrfs_teardown
+btrfs_setup
+# special case dirs are not automatically created
+mkdir /var/testing/btrfs/snapshots-a/
+mkdir /var/testing/btrfs/snapshots-b/
+# run both now
+$B --config ./config-multi.toml new-and-purge backup-example-a backup-example-b || log_error "new-and-purge command limited to instances failed"
+# verify that we have the latest symlink in both example-a and in example-b
+[[ -e /var/testing/btrfs/snapshots-a/latest ]] || log_error "example-a backup was not created"
+[[ -e /var/testing/btrfs/snapshots-b/latest ]] || log_error "example-b backup was created while it should have been skipped"
+
+
+btrfs_teardown
+
