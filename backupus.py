@@ -1114,11 +1114,11 @@ def main_new_backup(instances: list[BackupModule], args: argparse.Namespace) -> 
                                 log.debug("Allowed times: backup allowed to run.")
                                 break
                         else:
-                            log.error(
+                            log.info(
                                 f"New backup of {instance} not allowed at this "
                                 f"time (current time not in allowed times interval)."
                             )
-                            break  # for instance in instances
+                            continue  # for instance in instances
                     print(f"{instance} requires new backup. Executing...")
                     instance.create_fresh_backup(suffix=suffix)
 
