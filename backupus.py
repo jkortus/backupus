@@ -1056,31 +1056,68 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity ok
             if result.seconds_to_new_backup < 0:
                 delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
                 print(f"New backup OVERDUE by (hh:mm:ss) {delta} ")
+                next_date = now
             else:
                 delta = timedelta(seconds=int(result.seconds_to_new_backup))
                 print(f"New backup due in (hh:mm:ss): {delta}. ")
-            delta = timedelta(seconds=int(result.seconds_to_new_backup))
-            new_date = datetime.now().astimezone().replace(microsecond=0) + delta
-            print(f"Scheduled not sooner than {new_date} local time.")
+                next_date = now + delta
+                print(f"Scheduled not sooner than {next_date} local time.")
+            log.debug(f"{instance} allowed times: {instance.allowed_local_times}")
             if instance.allowed_local_times:
                 allowed_times = sorted(instance.allowed_local_times, key=lambda x: x[0])
-                # adjust the intervals to scheduled day
-                if [_[0] >= new_date for _ in allowed_times]:
-                    delta_days = (new_date - now).days + 1
-                    allowed_times = [
-                        (
-                            _[0] + timedelta(days=delta_days),
-                            _[1] + timedelta(days=delta_days),
-                        )
-                        for _ in allowed_times
-                    ]
+                log.debug(f"allowed_times: {allowed_times}")
+                # adjust the allowed_local_times to a date where it would effectively
+                # run. That is now if overdue or new_date if in the future
+                adjusted_allowed_times = []
+                # let's move forward to next_date and see if we would fit in local times
+                delta_days = 0
+                fake_now = next_date.replace(
+                    year=now.year, month=now.month, day=now.day
+                )
+                log.debug(f"Fake now: {fake_now}")
                 for interval in allowed_times:
-                    if interval[0] >= new_date:
+                    if interval[1] >= fake_now:
+                        break
+                else:
+                    log.debug(
+                        "Extending by 1 day due to all intervals end after scheduled time"
+                    )
+                    # all intervals end after the time when the backup
+                    # is eligible to be created
+                    delta_days += 1
+                if now.day != next_date.day:
+                    # backup scheduled next day, add one extra delta day
+                    log.debug(
+                        f"Extending by one day do to date day diff in {now} and {next_date}"
+                    )
+                    delta_days += 1
+                # now add more days if the backup is in distant future
+                delta_days += (next_date - now).days
+                log.debug(f"delta_days: {delta_days}")
+                for interval in allowed_times:
+                    adjusted_allowed_times.append(  # noqa: PERF401
+                        (
+                            interval[0] + timedelta(days=delta_days),
+                            interval[1] + timedelta(days=delta_days),
+                        )
+                    )
+
+                log.debug(f"Adjusted allowed_times: {adjusted_allowed_times}")
+                for interval in adjusted_allowed_times:
+                    if interval[0] >= next_date:
                         print(
                             f"allowed_local_times adjusted time "
                             f"not sooner than: {interval[0].astimezone()}"
                         )
                         break
+                else:
+                    # we should never be here, so alert the user
+                    # not fatal though, as the actual execution logic computes
+                    # it at the time of execution correctly (that is tested)
+                    err_print(
+                        "!!! BUG !!!: Unable to compute next scheduled time "
+                        "from allowed times!  Please report this with --debug output."
+                    )
             print()
 
         except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
