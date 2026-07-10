@@ -1015,7 +1015,7 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
 
 
 # ruff: disable[T201]
-def main_show(  # noqa: C901, PLR0912, PLR0915, complexity ok
+def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
     instances: list[BackupModule], args: argparse.Namespace
 ) -> bool:
     """processes show command from main routine"""
@@ -1034,6 +1034,7 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity ok
         )
         sys.exit(1)
     for instance in instances:
+        buffer = []
         try:
             if show_only and instance.label not in show_only:
                 log.debug(
@@ -1045,32 +1046,43 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity ok
             if overdue_only and result.seconds_to_new_backup >= 0:
                 log.debug(f"{instance} not overdue, skipping output.")
                 continue
-            print(f"{instance}:")
-            for k, v in result.mapping.items():
-                print(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
-            if show_unknown:
+            buffer.append(f"{instance}:")
+            if not args.suffix:
+                for k, v in result.mapping.items():
+                    buffer.append(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
+            if show_unknown or args.suffix:
                 unknowns = [
                     backup
                     for backup in instance.get_current_backups(include_unknown=True)
                     if backup.timestamp
                     == datetime.max.replace(microsecond=0, tzinfo=timezone.utc)
                 ]
-                if not unknowns:
-                    print("\t --- no uknown backups ---")
-                else:
-                    print("\t--- Uknown backups, excluded from automation ---")
+                if not unknowns and not args.suffix:
+                    buffer.append("\t --- no uknown backups ---")
+                elif not args.suffix:
+                    buffer.append("\t--- Uknown backups, excluded from automation ---")
+                if not unknowns and args.suffix:
+                    continue  # don't print anything as suffix did not match
+                suffix_found = False
                 for unknown in unknowns:
-                    print(f"\t{unknown.name}: [uknown/manual]")
+                    if not args.suffix or unknown.name.endswith(args.suffix):
+                        buffer.append(f"\t{unknown.name}: [uknown/manual]")
+                        suffix_found = True
+                if args.suffix:
+                    if suffix_found:
+                        print("\n".join(buffer))
+                        print()
+                    continue  # go to next instance
 
             if result.seconds_to_new_backup < 0:
                 delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
-                print(f"New backup OVERDUE by (hh:mm:ss) {delta} ")
+                buffer.append(f"New backup OVERDUE by (hh:mm:ss) {delta} ")
                 next_date = now
             else:
                 delta = timedelta(seconds=int(result.seconds_to_new_backup))
-                print(f"New backup due in (hh:mm:ss): {delta}. ")
+                buffer.append(f"New backup due in (hh:mm:ss): {delta}. ")
                 next_date = now + delta
-                print(f"Scheduled not sooner than {next_date} local time.")
+                buffer.append(f"Scheduled not sooner than {next_date} local time.")
             log.debug(f"{instance} allowed times: {instance.allowed_local_times}")
             if instance.allowed_local_times:
                 allowed_times = sorted(instance.allowed_local_times, key=lambda x: x[0])
@@ -1113,8 +1125,16 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity ok
 
                 log.debug(f"Adjusted allowed_times: {adjusted_allowed_times}")
                 for interval in adjusted_allowed_times:
+                    # if we fit into a allowed_times interval or the next one.
+                    # As they are sorted the "in" will happen first if available
+                    if interval[0] <= next_date < interval[1]:
+                        buffer.append(
+                            f"allowed_local_times adjusted time "
+                            f"at: {next_date.astimezone()}"
+                        )
+                        break
                     if interval[0] >= next_date:
-                        print(
+                        buffer.append(
                             f"allowed_local_times adjusted time "
                             f"not sooner than: {interval[0].astimezone()}"
                         )
@@ -1127,6 +1147,7 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity ok
                         "!!! BUG !!!: Unable to compute next scheduled time "
                         "from allowed times!  Please report this with --debug output."
                     )
+            print("\n".join(buffer))
             print()
 
         except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
