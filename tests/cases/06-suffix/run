@@ -18,6 +18,12 @@ ls "$mp/snapshots" | grep -q $suffix || log_error "Suffix directory not found"
 $B --config ./config-btrfs.toml show | grep -q $suffix && log_error "Suffix directory should not be present in show output"
 $B --config ./config-btrfs.toml show-all | grep -q $suffix || log_error "Suffix directory should be present in show-all output"
 
+$B --config ./config-btrfs.toml show --suffix "$suffix" | grep -q "$suffix" || log_error "Suffix directory not shown with --suffix"
+$B --config ./config-btrfs.toml show-all  --suffix "$suffix" | grep -q "$suffix" || log_error "Suffix directory not show with show-all --suffix"
+$B --config ./config-btrfs.toml show --suffix "non-existing" | grep -q "$suffix" && log_error "show --suffix does not filter properly"
+[[ $($B --config ./config-btrfs.toml show --suffix "non-existing" | wc -l) -eq 0 ]] || log_error "show with nonexistent --suffix should produce no output"
+
+
 log "Testing rsync suffix"
 $B --config ./config-rsync.toml --suffix $suffix new || log_error "Failed to create rsync backup"
 ls "$destination" | grep -q $suffix || log_error "Suffix directory not found"
