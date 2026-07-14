@@ -161,12 +161,12 @@ class BackupModule:
     backup module and shared logic
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         *,
         ret_rules: list[RetentionRule],
         label: str = "",
-        timeout: int = 60 * 60,
+        timeout: int = 60 * 10,
         tags: list[str] | None = None,
         allowed_local_times: str | None = None,
     ):
@@ -480,27 +480,16 @@ class BTRFSSnapshot(BackupModule):
 
     BTRFS_SUBVOL_ID = 256  # inode number of a btrfs subvol
 
-    def __init__(  # noqa: PLR0913, too many args
+    def __init__(
         self,
         *,
         volume: str,
         snapshots_dir: str,
-        ret_rules: list[RetentionRule],
-        label: str = "",
-        timeout: int = 60,
-        tags: list[str] | None = None,
-        allowed_local_times: str | None = None,
+        **kwargs: dict[str, Any],
     ):
-        super().__init__(
-            ret_rules=ret_rules,
-            label=label,
-            timeout=timeout,
-            tags=tags,
-            allowed_local_times=allowed_local_times,
-        )
+        super().__init__(**kwargs)
         self.volume = volume
         self.snapshots_dir = snapshots_dir
-        self.ret_rules = ret_rules
 
     def create_fresh_backup(self, suffix: str = "") -> None:
         """Creates a fresh backup"""
@@ -613,26 +602,16 @@ class RsyncSnapshot(BackupModule):
 
     CURRENT_DIR = "current"  # directory to which backup is being resynced
 
-    def __init__(  # noqa: PLR0913, many args is ok
+    def __init__(
         self,
         *,
-        ret_rules: list[RetentionRule],
         source: str,
         snapshots_dir: str,
-        label: str = "",
         args: list[str] | None = None,
         extra_args: list[str] | None = None,
-        timeout: int = 60 * 10,
-        tags: list[str] | None = None,
-        allowed_local_times: str | None = None,
+        **kwargs: dict[str, Any],
     ):
-        super().__init__(
-            ret_rules=ret_rules,
-            label=label,
-            timeout=timeout,
-            tags=tags,
-            allowed_local_times=allowed_local_times,
-        )
+        super().__init__(**kwargs)
         self.source = source
         # make sure we have "/" at the end, so the content of the dir
         # is synced rather than the dir itself
