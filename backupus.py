@@ -28,12 +28,8 @@ if TYPE_CHECKING:
 # pylint: disable=logging-fstring-interpolation
 # pylint: disable=unnecessary-pass
 
-LOG_ROWS = False  # wheter to log row numbers in the logger output
 
-if LOG_ROWS:
-    LOG_FORMAT = "%(asctime)s | %(levelname)s | %(filename)s:%(lineno)d | %(message)s"
-else:
-    LOG_FORMAT = logging.BASIC_FORMAT
+LOG_FORMAT = "%(process)d %(levelname)-8s %(name)s:%(lineno)d %(message)s"
 
 BACKUP_MODULES = []
 
@@ -41,8 +37,17 @@ logging.basicConfig(format=LOG_FORMAT)
 log = logging.getLogger("backupus")
 
 log.setLevel(logging.ERROR)
-if os.environ.get("TEST_DEBUG") is not None:
+
+
+def enable_debug_logging() -> None:
+    """Enables debug logging"""
     log.setLevel(logging.DEBUG)
+    if not os.environ.get("TEST_DEBUG"):
+        os.environ["TEST_DEBUG"] = "1"  # propagates to children
+
+
+if os.environ.get("TEST_DEBUG") is not None:
+    enable_debug_logging()
 
 TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 DEFAULT_CONFIG_DIR = "/etc/backupus.d"
@@ -1404,7 +1409,7 @@ def main() -> None:  # noqa: C901, PLR0912
     )
     args = parser.parse_args()
     if args.debug:
-        log.setLevel(logging.DEBUG)
+        enable_debug_logging()
     error_exit = False
     try:
         instances = main_get_instances(args)
