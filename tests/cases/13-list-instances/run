@@ -1,0 +1,12 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+btrfs_setup
+log "Testing list-instances"
+mkdir /var/testing/btrfs/snapshots-a/
+mkdir /var/testing/btrfs/snapshots-b/
+$B --config ./config-multi.toml list-instances || log_error "list-instances returned non-zero exit code"
+$B --config ./config-multi.toml list-instances | grep -q "example-a" || log_error "examle-a not listed"
+$B --config ./config-multi.toml list-instances | grep -q "example-b" || log_error "examle-b not listed"
+btrfs_teardown
+

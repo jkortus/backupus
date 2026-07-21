@@ -1396,6 +1396,13 @@ def main_delete(  # noqa: C901
     return error_exit
 
 
+def main_list_instances(instances: list[BackupModule]) -> bool:
+    """lists configured instances"""
+    for instance in sorted(instances, key=lambda x: x.label):
+        print(f"{instance.label}")
+    return False
+
+
 def main() -> None:  # noqa: C901, PLR0912
     """main function for command line call"""
     parser = get_parser(
@@ -1409,6 +1416,7 @@ def main() -> None:  # noqa: C901, PLR0912
             "zabbix-discovery",
             "zabbix-monitor",
             "delete",
+            "list-instances",
         ]
     )
     args = parser.parse_args()
@@ -1439,6 +1447,8 @@ def main() -> None:  # noqa: C901, PLR0912
                 print(zabbix_monitor(instances))
             case "delete":
                 error_exit = main_delete(instances, args)
+            case "list-instances":
+                error_exit = main_list_instances(instances)
             case _:
                 err_print(f"Unknown command: {args.command}")
                 sys.exit(1)
