@@ -1016,7 +1016,8 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
         err_print(
             f"Instances not found in configuration: {' '.join(missing_instances)}"
         )
-        sys.exit(1)
+        error_exit = True
+        return error_exit  # noqa: RET504
     for instance in instances:
         buffer = []
         try:
@@ -1060,13 +1061,13 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
 
             if result.seconds_to_new_backup < 0:
                 delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
-                buffer.append(f"New backup OVERDUE by (hh:mm:ss) {delta} ")
+                buffer.append(f"\tNew backup OVERDUE by (hh:mm:ss) {delta} ")
                 next_date = now
             else:
                 delta = timedelta(seconds=int(result.seconds_to_new_backup))
-                buffer.append(f"New backup due in (hh:mm:ss): {delta}. ")
+                buffer.append(f"\tNew backup due in (hh:mm:ss): {delta}. ")
                 next_date = now + delta
-                buffer.append(f"Scheduled not sooner than {next_date} local time.")
+                buffer.append(f"\tScheduled not sooner than {next_date} local time.")
             log.debug(f"{instance} allowed times: {instance.allowed_local_times}")
             if instance.allowed_local_times:
                 allowed_times = sorted(instance.allowed_local_times, key=lambda x: x[0])
@@ -1113,13 +1114,13 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
                     # As they are sorted the "in" will happen first if available
                     if interval[0] <= next_date < interval[1]:
                         buffer.append(
-                            f"allowed_local_times adjusted time "
+                            f"\tallowed_local_times adjusted time "
                             f"at: {next_date.astimezone()}"
                         )
                         break
                     if interval[0] >= next_date:
                         buffer.append(
-                            f"allowed_local_times adjusted time "
+                            f"\tallowed_local_times adjusted time "
                             f"not sooner than: {interval[0].astimezone()}"
                         )
                         break
