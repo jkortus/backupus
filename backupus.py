@@ -1204,7 +1204,10 @@ def main_new_backup(  # noqa: C901, PLR0912 # complexity ok
                             )
                             continue  # for instance in instances
                     print(f"{instance} requires new backup. Executing...")
+                    start = datetime.now(tz=timezone.utc).replace(microsecond=0)
                     instance.create_fresh_backup(suffix=suffix)
+                    end = datetime.now(tz=timezone.utc).replace(microsecond=0)
+                    print(f"{instance} new backup finished in (h:m:s) {(end-start)}")
 
                 if not args.no_mark_latest:
                     instance.mark_latest()
