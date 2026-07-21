@@ -492,7 +492,7 @@ class BTRFSSnapshot(BackupModule):
         snapshots_dir: str,
         **kwargs: dict[str, Any],
     ):
-        super().__init__(**kwargs)
+        super().__init__(**kwargs)  # pyright: ignore[reportArgumentType]
         self.volume = volume
         self.snapshots_dir = snapshots_dir
 
@@ -616,7 +616,7 @@ class RsyncSnapshot(BackupModule):
         extra_args: list[str] | None = None,
         **kwargs: dict[str, Any],
     ):
-        super().__init__(**kwargs)
+        super().__init__(**kwargs)  # pyright: ignore[reportArgumentType]
         self.source = source
         # make sure we have "/" at the end, so the content of the dir
         # is synced rather than the dir itself
@@ -1375,7 +1375,11 @@ def main_delete(  # noqa: C901
             err_print(f"ERROR: Backup module with label {label} was not found!")
             error_exit = True
             continue
-        backups = [_ for _ in backup_map.get(label) if _.name == backup_str]
+        backups = [
+            _
+            for _ in backup_map.get(label)  # pyright: ignore[reportOptionalIterable]
+            if _.name == backup_str
+        ]
         if not backups:
             err_print(f"ERROR: Backup {backup_str} not found under module {label}")
             error_exit = True
