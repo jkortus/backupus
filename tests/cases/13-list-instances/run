@@ -8,5 +8,6 @@ mkdir /var/testing/btrfs/snapshots-b/
 $B --config ./config-multi.toml list-instances || log_error "list-instances returned non-zero exit code"
 $B --config ./config-multi.toml list-instances | grep -q "example-a" || log_error "examle-a not listed"
 $B --config ./config-multi.toml list-instances | grep -q "example-b" || log_error "examle-b not listed"
+$B --config ./config-multi.toml list-instances -v | grep "example-a" | grep -q "random-tag" || log_error "tags not shown in verbose mode"
 btrfs_teardown
 

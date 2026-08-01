@@ -1400,10 +1400,15 @@ def main_delete(  # noqa: C901
     return error_exit
 
 
-def main_list_instances(instances: list[BackupModule]) -> bool:
+def main_list_instances(
+    instances: list[BackupModule], *, include_tags: bool = False
+) -> bool:
     """lists configured instances"""
     for instance in sorted(instances, key=lambda x: x.label):
-        print(f"{instance.label}")
+        msg = f"{instance.label}"
+        if include_tags and instance.tags:
+            msg += f"\ttags: {','.join(instance.tags)}"
+        print(f"{msg}")
     return False
 
 
@@ -1452,7 +1457,7 @@ def main() -> None:  # noqa: C901, PLR0912
             case "delete":
                 error_exit = main_delete(instances, args)
             case "list-instances":
-                error_exit = main_list_instances(instances)
+                error_exit = main_list_instances(instances, include_tags=args.verbose)
             case _:
                 err_print(f"Unknown command: {args.command}")
                 sys.exit(1)
