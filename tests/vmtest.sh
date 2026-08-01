@@ -14,6 +14,8 @@ function podman_init {
     cleanup
     podman machine init --disk-size 20  --cpus 2 --memory 2048 --volume ""  "$MACHINE"
     podman machine start --no-info "$MACHINE"
+    # avoid random time jumps due to ntp syncs
+    podman machine ssh $MACHINE "sudo systemctl disable --now chronyd.service"
     podman machine cp "$(dirname $0)/../" "$MACHINE:~/backupus"
     podman machine ssh $MACHINE "echo export SAFE_TO_RUN_TESTS=1 >> ~/.bashrc"
 }
