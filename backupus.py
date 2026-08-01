@@ -1212,8 +1212,8 @@ def main_new_backup(  # noqa: C901, PLR0912 # complexity ok
                 if not args.no_mark_latest:
                     instance.mark_latest()
                 print(f"{instance} Backup created.")
-            else:
-                args.verbose and print(
+            elif args.verbose:
+                print(
                     f"{instance} does not require new backup yet. "
                     f"Another one needed in (hh:mm:ss) "
                     f"{timedelta(seconds=int(result.seconds_to_new_backup))}"
@@ -1234,7 +1234,8 @@ def main_purge(instances: list[BackupModule], args: argparse.Namespace) -> bool:
         try:
             result = instance.retention_process()
             for nr, backup in enumerate(result.backups_to_delete):
-                nr == 0 and print(f"{instance}:")
+                if nr == 0:
+                    print(f"{instance}:")
                 print(f"\tdeleting {backup}")
                 try:
                     backup.delete()
@@ -1270,9 +1271,8 @@ def main_get_instances(  # noqa: C901, PLR0912, complexity OK
             config_dir = args.config_dir
         else:
             log.debug(f"Searching for configuration in {DEFAULT_CONFIG_DIR}")
-            args.verbose and print(
-                f"Searching for configuration in {DEFAULT_CONFIG_DIR}"
-            )
+            if args.verbose:
+                print(f"Searching for configuration in {DEFAULT_CONFIG_DIR}")
             config_dir = DEFAULT_CONFIG_DIR
         configs.extend(
             [
