@@ -1,0 +1,28 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+btrfs_setup
+# test bad configs first
+for config in bad/*.toml; do
+    echo "Testing bad config $config"
+    suppress_errors_if_not_debug
+    $B --config $config list-instances && log_error "Invalid config $config returned exit=0 while it should have failed!"
+    cancel_suppress_errors_if_not_debug
+done
+
+for config in good/*.toml; do
+    echo "Testing good config $config"
+    $B --config $config list-instances -v | grep -q "target" || log_error "Config $config computed includes incorrectly"
+done
+
+# test specifically that included section is not present in the final config
+$B --config "good/skip-included.toml" list-instances | grep -q "backup-source" && log_error "Included section not removed from final config!"
+# make sure the target is there
+$B --config "good/skip-included.toml" list-instances | grep -q "backup-target" || log_error "Included section removed but target not present!"
+
+echo "All include configs tested successfully."
+btrfs_teardown
+
+
+
+exit 0

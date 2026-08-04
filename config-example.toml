@@ -1,3 +1,9 @@
+[timeout]
+timeout="1m"
+
+[tags]
+tags="system-update,other-tag"
+
 [backup-example]
 module = "BTRFSSnapshot"
 volume = "/data/tmp/backup-test/origin"
@@ -7,6 +13,7 @@ ret_rules = [
     {name="60sec", min_age=60, count=3 },
     {name="1day", min_age="1d", count=1},
 ]
-timeout="1m"
-tags="system-update,other-tag"
+# timeout="1m"
+include="timeout,tags"
+# tags="system-update,other-tag"
 allowed_local_times="03:00-3:32;6-9"

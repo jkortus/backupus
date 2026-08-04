@@ -1,0 +1,18 @@
+[include]
+include="section-2"
+
+[section-2]
+include="ok,invalid-config"
+
+[ok]
+tags="abc"
+
+
+[invalid-config]
+module = "BTRFSSnapshot"
+volume = "/var/testing/btrfs"
+snapshots_dir = "/var/testing/btrfs/snapshots"
+ret_rules = [
+    {name="1sec", min_age=1, count=1},
+]
+include="include"

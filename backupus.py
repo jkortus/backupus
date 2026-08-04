@@ -12,6 +12,7 @@ import inspect
 import json
 import logging
 import os
+import pprint
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,9 @@ TIMESTAMP_TEMPLATE = "%Y-%m-%d-%H:%M:%S"
 DEFAULT_CONFIG_DIR = "/etc/backupus.d"
 LATEST_SYMLINK_NAME = "latest"
 SECTION_NAME_RESERVED_CHAR = "/"  # used as a separator module/backup-path
+INCLUDE_SEPARATOR = ","
+INCLUDE_KEY = "include"
+SECTION_NAME_FORBIDDEN_CHARS = [SECTION_NAME_RESERVED_CHAR, INCLUDE_SEPARATOR]
 
 
 def enforce_types(func: Callable[..., Any]) -> Any:  # noqa: ANN401, allow Any
@@ -859,41 +863,6 @@ def shell(
     )
 
 
-def parse_config(config: str) -> list[BackupModule]:
-    """
-    parses a TOML file passed as config and returns list of
-    backup modules initiated from the content of the config sections
-    """
-    log.debug(f"Parsing config file: {config}")
-    with open(config, "rb") as fd:
-        data = tomllib.load(fd)
-    log.debug(f"Config data: {data}")
-    log.debug(f"Available modules: {[cls.__name__ for cls in BACKUP_MODULES]}")
-    instances = []
-    for section in data:
-        if "module" not in data[section]:
-            raise ValueError(f"'module' key is mandatory in {section}")
-        requested_module = data[section]["module"]
-        log.debug(f"Section: {section}")
-        log.debug(f"Module: {requested_module}")
-
-        try:
-            for module in BACKUP_MODULES:
-                if module.__name__ == requested_module:
-                    instances.append(
-                        module.parse_from_toml(data[section], label=section)
-                    )
-                    break
-            else:
-                err_msg = f"Unsupported module in {config}: {requested_module}"
-                log.error(err_msg)
-                raise RuntimeError(err_msg)  # noqa: TRY301
-        except Exception:
-            log.exception(f"Error while parsing '{config}' section '{section}'")
-            raise
-    return instances
-
-
 def get_parser(commands: list[str]) -> argparse.ArgumentParser:
     """returns a config parser for command line calls"""
     parser = argparse.ArgumentParser(
@@ -998,6 +967,159 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
         }
 
     return json.dumps(data, indent=2)
+
+
+def read_configs_from_disk(configs: list[str]) -> dict:
+    """Reads configs from disk and parses TOML"""
+    all_data = {}
+    configs = sorted(configs)
+    log.debug(f"Configs: {configs}")
+    for config in configs:
+        log.debug(f"Parsing config file: {config}")
+        try:
+            with open(config, "rb") as fd:
+                data = tomllib.load(fd)
+        except Exception as e:
+            raise RuntimeError(f"Failed to parse TOML from {config}: {e}") from e
+        log.debug(f"{config} data: {pprint.pformat(data)}")
+        for key in data:
+            if key in all_data:
+                raise RuntimeError(
+                    f"Section {key} in {config} is a duplicate definition."
+                )
+            for char in SECTION_NAME_FORBIDDEN_CHARS:
+                if char in key:
+                    raise RuntimeError(
+                        f"Section {key} in {config} must not contain '{char}' character!"
+                    )
+        all_data.update(data)
+    log.debug(f"All data parsed: {pprint.pformat(all_data)}")
+    return all_data
+
+
+def validate_config(config: dict) -> None:
+    """Validates supplied config"""
+    available_modules = [cls.__name__ for cls in BACKUP_MODULES]
+    log.debug(f"Available modules: {available_modules}")
+    for section, data in config.items():
+        if "module" not in data:
+            raise ValueError(f"mandatory 'module' key not specified in {section}")
+        for char in SECTION_NAME_FORBIDDEN_CHARS:
+            if char in section:
+                raise ValueError(f"Forbidden character '{char}' found in '{section}'")
+        if data["module"] not in available_modules:
+            raise ValueError(
+                f"{section} requires module {data["module"]} which is not available. "
+                f"Available modules: {available_modules}."
+            )
+        if INCLUDE_KEY in data and len(parse_includes(data[INCLUDE_KEY])) < 1:
+            raise ValueError(f"Section {section} contains empty include= directive")
+
+
+def instances_from_config(full_config: dict) -> list[BackupModule]:
+    """
+    Takes config from parse_configs and creates actual BackupModule
+    instances as requested in the configs (with proper modules)
+    """
+    validate_config(full_config)
+    instances = []
+    for section, data in full_config.items():
+        for module in BACKUP_MODULES:
+            if module.__name__ == data["module"]:
+                instances.append(module.parse_from_toml(data, label=section))
+                break
+        else:
+            raise RuntimeError(
+                f"Module {data["module"]} not found. This is a config validation BUG!"
+            )
+
+    return instances
+
+
+def parse_includes(includes: str) -> list[str]:
+    """
+    Helper to parse includes always the same way.
+    Converts "a,  b,c,d " -> ['a','b','c','d']
+    """
+    return [_.strip() for _ in str(includes).split(INCLUDE_SEPARATOR)]
+
+
+def parse_configs(configs: list[str]) -> dict:  # noqa: C901, complexity OK
+    """
+    Parses list of TOML configs and returns a merged TOML.
+    Raises RuntimeException on any error.
+    """
+    final_data = read_configs_from_disk(configs)
+
+    def resolve_recursive(what: str, forbidden_refs: list[str]) -> dict:
+        """Resolves included `what` to content it should be replaced with"""
+        log.debug(f"resolve_recursive({what}, {forbidden_refs})")
+        result = {}
+        if what in forbidden_refs:
+            log.debug(f"Data before error: {pprint.pformat(final_data)}")
+            raise RuntimeError(
+                f"Cyclic include detected in sections: "
+                f"{' -> '.join(forbidden_refs)} -> {what}"
+            )
+        include = final_data.get(what)
+        if include is None:
+            raise RuntimeError(
+                f"Requested include section {what} was never defined. "
+                f"{' -> '.join(forbidden_refs)} -> {what}"
+            )
+        result = copy(include)
+        if result.get(INCLUDE_KEY):
+            includes = parse_includes(result.get(INCLUDE_KEY))
+            sections_to_remove.extend(includes)
+            for r_include in includes:
+                # resolve it all and override imported values with locally defined ones
+                tmp_result = resolve_recursive(
+                    r_include, forbidden_refs + [what]  # noqa: RUF005
+                )
+                # put section vars over those included
+                tmp_result.update(result)
+                # replace the section with the section+includes merged
+                result = tmp_result
+        try:
+            # remove any includes directives if specified or inherited
+            del tmp_result[INCLUDE_KEY]
+        except:  # noqa: E722, S110
+            pass
+        log.debug(f"New definition of {what}: {result}")
+        final_data[what] = copy(result)  # copy just to make sure no reference is passed
+        log.debug(
+            f"resolve_recursive({what}, {forbidden_refs}) -> {pprint.pformat(result)}"
+        )
+        return result
+
+    sections_to_remove = []
+    # process incluce= directives
+    for section in final_data:
+        str_include = final_data[section].get(INCLUDE_KEY)
+        if str_include is None:
+            continue
+        log.debug(f"Processing includes in {section}: {str_include}")
+        includes = parse_includes(str_include)
+        sections_to_remove.extend(includes)
+        new_data = {}
+        for include in includes:
+            # include processing as written, later overriding the former
+            new_data.update(resolve_recursive(include, [section]))
+        # now take what the includes said and override what the section specified
+        new_data.update(final_data[section])
+        del new_data[INCLUDE_KEY]
+        log.debug(f"Final result for {section}: {pprint.pformat(new_data)}")
+        final_data[section] = new_data
+    # filter out all sections that have been included
+    # we treat them as abstract definitions and not a valid
+    # standalone defintions of any backup
+    sections_to_remove = list(set(sections_to_remove))
+    log.debug(f"Expanded parsed data:\n{pprint.pformat(final_data)}")
+    log.debug(f"Sections to remove: {sections_to_remove=}")
+    for section in sections_to_remove:
+        del final_data[section]
+    log.debug(f"Final parsed data:\n{pprint.pformat(final_data)}")
+    return final_data
 
 
 # ruff: disable[T201]
@@ -1144,7 +1266,7 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
     return error_exit
 
 
-def main_new_backup(  # noqa: C901, PLR0912 # complexity ok
+def main_new_backup(  # noqa: C901, PLR0912, PLR0915, complexity OK (for now)
     instances: list[BackupModule], args: argparse.Namespace
 ) -> bool:
     """processing the new command from main function"""
@@ -1290,27 +1412,7 @@ def main_get_instances(  # noqa: C901, PLR0912, complexity OK
         )
         sys.exit(1)
 
-    for config in configs:
-        try:
-            new_instances = parse_config(config)
-            for label in [_.label for _ in new_instances]:
-                if label in [_.label for _ in instances]:
-                    err_print(
-                        f"Previously used label found in {config}: {label}. "
-                        f"Labels must be unique across all configs."
-                    )
-                    sys.exit(1)
-                if SECTION_NAME_RESERVED_CHAR in label:
-                    err_print(
-                        f"Invalid label: {label} in {config}. "
-                        f"'{SECTION_NAME_RESERVED_CHAR}' not allowed in section labels."
-                    )
-                    sys.exit(1)
-            instances.extend(new_instances)
-        except Exception as e:  # noqa: BLE001  # pylint: disable=broad-exception-caught
-            log.debug("Error traceback: %s", "".join(traceback.format_exception(e)))
-            err_print(f"Invalid config {config}: {e}")
-            sys.exit(1)
+    instances = instances_from_config(parse_configs(configs))
     if len(instances) == 0:
         err_print("No valid configuration found.")
         sys.exit(1)

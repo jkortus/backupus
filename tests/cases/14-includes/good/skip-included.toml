@@ -1,0 +1,15 @@
+# backup-source should not be processed as a valid backup definition
+# and should only be included in backup-target. Even though it is
+# a valid definition for standalone run
+
+[backup-source]
+module = "BTRFSSnapshot"
+volume = "/var/testing/btrfs"
+snapshots_dir = "/var/testing/btrfs/snapshots"
+ret_rules = [
+    {name="1sec", min_age=1, count=1},
+]
+
+[backup-target]
+tags="target"
+include="backup-source"

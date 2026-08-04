@@ -5,14 +5,20 @@ cd_local
 log "Testing invalid config files"
 for config in *.toml; do
     log "  testing $config"
-    [[ -z "$TEST_DEBUG" ]] && suppress_errors
+    suppress_errors_if_not_debug
     $B --config $config show
     exit_code=$?
-    [[ -z "$TEST_DEBUG" ]] && cancel_suppress_errors
+    cancel_suppress_errors_if_not_debug
     [[ $exit_code -eq 0 ]] && log_error "Incorrect exit code ($exit_code) returned for $config"
 done
-[[ -z "$TEST_DEBUG" ]] && suppress_errors
+suppress_errors_if_not_debug
 $B --config-dir dir show && log_error "Incorrect exit code ($?) returned for bad config dir"
-[[ -z "$TEST_DEBUG" ]] && cancel_suppress_errors
+cancel_suppress_errors_if_not_debug
+
+echo "Testing non-existing config"
+suppress_errors_if_not_debug
+$B --config "/a/file/that/does/not/exist" show && log_error "Non existent config was not detected."
+cancel_suppress_errors_if_not_debug
+rm -f "$temp_file"
 
 exit 0 # log_error would have exited before if anything was wrong

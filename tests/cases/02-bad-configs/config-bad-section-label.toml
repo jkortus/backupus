@@ -1,4 +1,14 @@
+# test for SECTION_NAME_FORBIDDEN_CHARS
+
 ["invalid/name"]
+module = "BTRFSSnapshot"
+volume = "/var/testing/btrfs"
+snapshots_dir = "/var/testing/btrfs/snapshots"
+ret_rules = [
+    {name="1sec", min_age=1, count=1},
+]
+
+["invalid,name"]
 module = "BTRFSSnapshot"
 volume = "/var/testing/btrfs"
 snapshots_dir = "/var/testing/btrfs/snapshots"

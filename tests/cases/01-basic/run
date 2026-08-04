@@ -3,7 +3,9 @@
 cd_local
 
 log "Running without arguments exits non-zero"
+suppress_errors_if_not_debug
 $B && log_error "Incorrect exit code returned"
+cancel_suppress_errors_if_not_debug
 log "Running with --help exists zero"
 suppress_errors_if_not_debug
 $B --help >/dev/null || log_error "Incorrect exit code for --help"

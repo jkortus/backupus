@@ -1,0 +1,14 @@
+[tagging]
+tags="target"
+
+[inter]
+include="tagging"
+
+[backup-example]
+module = "BTRFSSnapshot"
+volume = "/var/testing/btrfs"
+snapshots_dir = "/var/testing/btrfs/snapshots"
+ret_rules = [
+    {name="1sec", min_age=1, count=1},
+]
+include="inter"
