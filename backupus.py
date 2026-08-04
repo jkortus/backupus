@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Module for automated backups with retention logic"""
 
+# ruff: noqa: CPY001
+
 # to allow forward type annotations (not yet defined, but used classes),
 # required for python <3.14
 from __future__ import annotations
@@ -29,7 +31,7 @@ if TYPE_CHECKING:
 # pylint: disable=unnecessary-pass
 
 
-LOG_FORMAT = "%(process)d %(levelname)-8s %(name)s:%(lineno)d %(message)s"
+LOG_FORMAT = "%(asctime)s %(process)d %(levelname)-8s %(name)s:%(lineno)d %(message)s"
 
 BACKUP_MODULES = []
 
@@ -166,7 +168,7 @@ class BackupModule:
     backup module and shared logic
     """
 
-    def __init__(  # noqa: PLR0913
+    def __init__(
         self,
         *,
         ret_rules: list[RetentionRule],
