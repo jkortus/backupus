@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 LOG_FORMAT = "%(asctime)s %(process)d %(levelname)-8s %(name)s:%(lineno)d %(message)s"
 
 BACKUP_MODULES = []
+MANUAL_BACKUP_TIMESTAMP = datetime.max.replace(tzinfo=timezone.utc, microsecond=0)
 
 logging.basicConfig(format=LOG_FORMAT)
 log = logging.getLogger("backupus")
@@ -561,7 +562,7 @@ class BTRFSSnapshot(BackupModule):
                 # which prohibits deletion and creation of any new backup
                 log.debug(f"Including unknown backup {snap.path} with artificial date.")
                 timestamp = timestamp_from_name(
-                    timestamp_to_name(dtime=datetime.max.replace(tzinfo=timezone.utc))
+                    timestamp_to_name(dtime=MANUAL_BACKUP_TIMESTAMP)
                 )
             backups.append(Backup(basename, timestamp, self))
         backups.sort(key=lambda x: x.timestamp)
@@ -669,7 +670,7 @@ class RsyncSnapshot(BackupModule):
                 # which prohibits deletion and creation of any new backup
                 log.debug(f"Including unknown backup {entry} with artificial date.")
                 timestamp = timestamp_from_name(
-                    timestamp_to_name(dtime=datetime.max.replace(tzinfo=timezone.utc))
+                    timestamp_to_name(dtime=MANUAL_BACKUP_TIMESTAMP)
                 )
             backups.append(Backup(entry, timestamp, self))
         backups.sort(key=lambda x: x.timestamp)
@@ -1163,8 +1164,7 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
                 unknowns = [
                     backup
                     for backup in instance.get_current_backups(include_unknown=True)
-                    if backup.timestamp
-                    == datetime.max.replace(microsecond=0, tzinfo=timezone.utc)
+                    if backup.timestamp == MANUAL_BACKUP_TIMESTAMP
                 ]
                 if not unknowns and not args.suffix:
                     buffer.append("\t --- no uknown backups ---")
