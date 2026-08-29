@@ -586,7 +586,7 @@ class BTRFSSnapshot(BackupModule):
         raise RuntimeError(msg)
 
     def __str__(self) -> str:
-        return f"[{self.label}] - {self.__class__.__name__}({self.volume})"
+        return f"[{self.label}] - {self.__class__.__name__}({self.volume} -> {self.snapshots_dir})"
 
     def mark_latest(self) -> None:
         """marks the latest available backup with a symlink"""
