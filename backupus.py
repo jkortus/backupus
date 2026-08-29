@@ -1132,6 +1132,9 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
     now = datetime.now().astimezone().replace(microsecond=0)
     overdue_only = args.command == "show-overdue"
     show_unknown = args.command == "show-all"
+    show_manual_only = args.command == "show-manual"
+    show_unknown = show_unknown or show_manual_only
+
     show_only = []
     if args.extra_args:
         show_only = args.extra_args
@@ -1143,6 +1146,18 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
         )
         error_exit = True
         return error_exit  # noqa: RET504
+    if show_manual_only:
+        # a bit overkill to this once again later, but this is all too complex already
+        manual_instances = []
+        for instance in instances:
+            unknowns = [
+                backup
+                for backup in instance.get_current_backups(include_unknown=True)
+                if backup.timestamp == MANUAL_BACKUP_TIMESTAMP
+            ]
+            if unknowns:
+                manual_instances.append(instance)
+        instances = manual_instances
     for instance in instances:
         buffer = []
         try:
@@ -1157,7 +1172,7 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
                 log.debug(f"{instance} not overdue, skipping output.")
                 continue
             buffer.append(f"{instance}:")
-            if not args.suffix:
+            if not args.suffix and not show_manual_only:
                 for k, v in result.mapping.items():
                     buffer.append(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
             if show_unknown or args.suffix:
@@ -1168,7 +1183,7 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
                 ]
                 if not unknowns and not args.suffix:
                     buffer.append("\t --- no uknown backups ---")
-                elif not args.suffix:
+                elif not args.suffix and not show_manual_only:
                     buffer.append("\t--- Uknown backups, excluded from automation ---")
                 if not unknowns and args.suffix:
                     continue  # don't print anything as suffix did not match
@@ -1182,16 +1197,20 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
                         print("\n".join(buffer))
                         print()
                     continue  # go to next instance
-
             if result.seconds_to_new_backup < 0:
                 delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
-                buffer.append(f"\tNew backup OVERDUE by (hh:mm:ss) {delta} ")
+                if args.verbose:
+                    buffer.append(f"\tNew backup OVERDUE by (hh:mm:ss) {delta} ")
                 next_date = now
             else:
                 delta = timedelta(seconds=int(result.seconds_to_new_backup))
-                buffer.append(f"\tNew backup due in (hh:mm:ss): {delta}. ")
+                if args.verbose:
+                    buffer.append(f"\tNew backup due in (hh:mm:ss): {delta}. ")
                 next_date = now + delta
-                buffer.append(f"\tScheduled not sooner than {next_date} local time.")
+                if args.verbose:
+                    buffer.append(
+                        f"\tScheduled not sooner than {next_date} local time."
+                    )
             log.debug(f"{instance} allowed times: {instance.allowed_local_times}")
             if instance.allowed_local_times:
                 allowed_times = sorted(instance.allowed_local_times, key=lambda x: x[0])
@@ -1237,16 +1256,18 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
                     # if we fit into a allowed_times interval or the next one.
                     # As they are sorted the "in" will happen first if available
                     if interval[0] <= next_date < interval[1]:
-                        buffer.append(
-                            f"\tallowed_local_times adjusted time "
-                            f"at: {next_date.astimezone()}"
-                        )
+                        if args.verbose:
+                            buffer.append(
+                                f"\tallowed_local_times adjusted time "
+                                f"at: {next_date.astimezone()}"
+                            )
                         break
                     if interval[0] >= next_date:
-                        buffer.append(
-                            f"\tallowed_local_times adjusted time "
-                            f"not sooner than: {interval[0].astimezone()}"
-                        )
+                        if args.verbose:
+                            buffer.append(
+                                f"\tallowed_local_times adjusted time "
+                                f"not sooner than: {interval[0].astimezone()}"
+                            )
                         break
                 else:
                     # we should never be here, so alert the user
@@ -1523,6 +1544,7 @@ def main() -> None:  # noqa: C901, PLR0912
             "show",
             "show-all",
             "show-overdue",
+            "show-manual",
             "new",
             "new-and-purge",
             "purge",
@@ -1545,6 +1567,8 @@ def main() -> None:  # noqa: C901, PLR0912
             case "show-all":
                 error_exit = main_show(instances, args)
             case "show-overdue":
+                error_exit = main_show(instances, args)
+            case "show-manual":
                 error_exit = main_show(instances, args)
             case "new":
                 error_exit = main_new_backup(instances, args)
