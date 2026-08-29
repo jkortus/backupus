@@ -1187,9 +1187,11 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
                     log.debug(f"{instance} has no manual backups, skipped.")
                     continue
                 for backup in manual_backups:
-                    buffer.append(f"\t{backup.name}: [uknown/manual]")
-                    print("\n".join(buffer))
-                    print()
+                    buffer.append(  # noqa: PERF401
+                        f"{instance.label}{SECTION_NAME_RESERVED_CHAR}{backup.name}"
+                    )
+                print("\n".join(buffer))
+                print()
                 # if suffix was required, stop here, nothing else necessary
                 continue
             if args.suffix:
