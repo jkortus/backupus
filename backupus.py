@@ -36,6 +36,7 @@ LOG_FORMAT = "%(asctime)s %(process)d %(levelname)-8s %(name)s:%(lineno)d %(mess
 
 BACKUP_MODULES = []
 MANUAL_BACKUP_TIMESTAMP = datetime.max.replace(tzinfo=timezone.utc, microsecond=0)
+SUFFIX_SEPARATOR = "."
 
 logging.basicConfig(format=LOG_FORMAT)
 log = logging.getLogger("backupus")
@@ -507,7 +508,7 @@ class BTRFSSnapshot(BackupModule):
         """Creates a fresh backup"""
         backup_name = timestamp_to_name()
         if suffix:
-            backup_name = backup_name + "." + suffix
+            backup_name = backup_name + SUFFIX_SEPARATOR + suffix
         destination = os.path.join(self.snapshots_dir, backup_name)
         if not os.path.exists(self.snapshots_dir):
             msg = (
@@ -680,7 +681,7 @@ class RsyncSnapshot(BackupModule):
         """Creates a fresh backup"""
         backup_name = timestamp_to_name()
         if suffix:
-            backup_name = backup_name + "." + suffix
+            backup_name = backup_name + SUFFIX_SEPARATOR + suffix
         destination = os.path.join(self.snapshots_dir, self.CURRENT_DIR)
         if not os.path.exists(self.snapshots_dir):
             msg = (
@@ -1168,49 +1169,81 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
                 )
                 continue
             result = instance.retention_process()
+            backups = instance.get_current_backups(include_unknown=True)
             if overdue_only and result.seconds_to_new_backup >= 0:
                 log.debug(f"{instance} not overdue, skipping output.")
                 continue
+            if show_manual_only and not any(
+                _.timestamp == MANUAL_BACKUP_TIMESTAMP for _ in backups
+            ):
+                log.debug(f"{instance} has no manual backups, skipped output.")
+                continue
             buffer.append(f"{instance}:")
-            if not args.suffix and not show_manual_only:
-                for k, v in result.mapping.items():
-                    buffer.append(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
-            if show_unknown or args.suffix:
+            if show_manual_only:
+                manual_backups = [
+                    _ for _ in backups if _.timestamp == MANUAL_BACKUP_TIMESTAMP
+                ]
+                if not manual_backups:
+                    log.debug(f"{instance} has no manual backups, skipped.")
+                    continue
+                for backup in manual_backups:
+                    buffer.append(f"\t{backup.name}: [uknown/manual]")
+                    print("\n".join(buffer))
+                    print()
+                # if suffix was required, stop here, nothing else necessary
+                continue
+            if args.suffix:
+                suffix_backups = [
+                    _
+                    for _ in backups
+                    if _.timestamp == MANUAL_BACKUP_TIMESTAMP
+                    and _.name.endswith(SUFFIX_SEPARATOR + args.suffix)
+                ]
+                if not suffix_backups:
+                    log.debug(
+                        f"{instance} has no backup with {args.suffix} suffix, skipping."
+                    )
+                    continue
+                for backup in suffix_backups:
+                    buffer.append(f"\t{backup.name}: [uknown/manual]")
+                    print("\n".join(buffer))
+                    print()
+                # if suffix was required, stop here, nothing else necessary
+                continue
+
+            # add regular backups to the output
+            for k, v in result.mapping.items():
+                buffer.append(f"\t{k}: {list(map(str,v)) or '<to be deleted>'}")
+            if show_unknown:
                 unknowns = [
                     backup
-                    for backup in instance.get_current_backups(include_unknown=True)
+                    for backup in backups
                     if backup.timestamp == MANUAL_BACKUP_TIMESTAMP
                 ]
-                if not unknowns and not args.suffix:
+                if not unknowns:
                     buffer.append("\t --- no uknown backups ---")
-                elif not args.suffix and not show_manual_only:
+                else:
                     buffer.append("\t--- Uknown backups, excluded from automation ---")
-                if not unknowns and args.suffix:
-                    continue  # don't print anything as suffix did not match
-                suffix_found = False
-                for unknown in unknowns:
-                    if not args.suffix or unknown.name.endswith(args.suffix):
-                        buffer.append(f"\t{unknown.name}: [uknown/manual]")
-                        suffix_found = True
-                if args.suffix:
-                    if suffix_found:
-                        print("\n".join(buffer))
-                        print()
-                    continue  # go to next instance
+                    for backup in unknowns:
+                        buffer.append(  # noqa: PERF401
+                            f"\t{backup.name}: [uknown/manual]"
+                        )
+
+            # more detailed logic to display next scheduled times if verbose is on
+            if not args.verbose:
+                print("\n".join(buffer))
+                print()
+                continue
+
             if result.seconds_to_new_backup < 0:
                 delta = timedelta(seconds=-1 * int(result.seconds_to_new_backup))
-                if args.verbose:
-                    buffer.append(f"\tNew backup OVERDUE by (hh:mm:ss) {delta} ")
+                buffer.append(f"\tNew backup OVERDUE by (hh:mm:ss) {delta} ")
                 next_date = now
             else:
                 delta = timedelta(seconds=int(result.seconds_to_new_backup))
-                if args.verbose:
-                    buffer.append(f"\tNew backup due in (hh:mm:ss): {delta}. ")
+                buffer.append(f"\tNew backup due in (hh:mm:ss): {delta}. ")
                 next_date = now + delta
-                if args.verbose:
-                    buffer.append(
-                        f"\tScheduled not sooner than {next_date} local time."
-                    )
+                buffer.append(f"\tScheduled not sooner than {next_date} local time.")
             log.debug(f"{instance} allowed times: {instance.allowed_local_times}")
             if instance.allowed_local_times:
                 allowed_times = sorted(instance.allowed_local_times, key=lambda x: x[0])
@@ -1256,18 +1289,16 @@ def main_show(  # noqa: C901, PLR0912, PLR0915, complexity not good any more
                     # if we fit into a allowed_times interval or the next one.
                     # As they are sorted the "in" will happen first if available
                     if interval[0] <= next_date < interval[1]:
-                        if args.verbose:
-                            buffer.append(
-                                f"\tallowed_local_times adjusted time "
-                                f"at: {next_date.astimezone()}"
-                            )
+                        buffer.append(
+                            f"\tallowed_local_times adjusted time "
+                            f"at: {next_date.astimezone()}"
+                        )
                         break
                     if interval[0] >= next_date:
-                        if args.verbose:
-                            buffer.append(
-                                f"\tallowed_local_times adjusted time "
-                                f"not sooner than: {interval[0].astimezone()}"
-                            )
+                        buffer.append(
+                            f"\tallowed_local_times adjusted time "
+                            f"not sooner than: {interval[0].astimezone()}"
+                        )
                         break
                 else:
                     # we should never be here, so alert the user

@@ -30,6 +30,16 @@ ls "$destination" | grep -q $suffix || log_error "Suffix directory not found"
 $B --config ./config-rsync.toml show | grep -q $suffix && log_error "Suffix directory should not be present in show output"
 $B --config ./config-rsync.toml show-all | grep -q $suffix || log_error "Suffix directory should be present in show-all output"
 
+log "Testing show-manual"
+# cleanup previous stuff
+btrfs_teardown
+btrfs_setup
+$B --config ./config-btrfs.toml new || log_error "Failed to create btrfs backup"
+# use combined config and do a display from both configs
+# we use show-manual so the btrfs backup should not be present at all
+$B --config ./config-combined.toml show-manual | grep -q "backup-example-btrfs" && log_error "Instance with no manual backups is shown with show-manual"
+$B --config ./config-combined.toml show-manual | grep -q "$suffix" || log_error "Manual backup not shown with show-manual"
+
 btrfs_teardown
 rsync_cleanup
 

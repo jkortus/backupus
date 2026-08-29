@@ -40,6 +40,11 @@ $B --config ./config.toml show | grep -q '1sec' || log_error "New backup is not 
 # old one deleted
 $B --config ./config.toml show | grep -q 'to be deleted' && log_error "Old backup not deleted"
 
+# check that --verbose does not crash unexpectedly since a lot of code
+# is behind --verbose only
+log "testing verbose mode"
+$B --config ./config.toml show --verbose >/dev/null || log_error "--verbose mode crashed"
+
 btrfs_teardown
 btrfs_setup
 
