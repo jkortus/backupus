@@ -36,7 +36,6 @@ LOG_FORMAT = "%(asctime)s %(process)d %(levelname)-8s %(name)s:%(lineno)d %(mess
 
 BACKUP_MODULES = []
 MANUAL_BACKUP_TIMESTAMP = datetime.max.replace(tzinfo=timezone.utc, microsecond=0)
-SUFFIX_SEPARATOR = "."
 
 logging.basicConfig(format=LOG_FORMAT)
 log = logging.getLogger("backupus")
@@ -59,6 +58,7 @@ DEFAULT_CONFIG_DIR = "/etc/backupus.d"
 LATEST_SYMLINK_NAME = "latest"
 SECTION_NAME_RESERVED_CHAR = "/"  # used as a separator module/backup-path
 INCLUDE_SEPARATOR = ","
+SUFFIX_SEPARATOR = "."
 INCLUDE_KEY = "include"
 SECTION_NAME_FORBIDDEN_CHARS = [SECTION_NAME_RESERVED_CHAR, INCLUDE_SEPARATOR]
 
