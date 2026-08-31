@@ -1,7 +1,6 @@
 [Unit]
-Description=Backupus
+Description=Backupus dummy service, real backups done via generated units
 
 [Service]
 Type=oneshot
-Environment=PYTHONUNBUFFERED=1
-ExecStart=/usr/bin/backupus --config-dir /etc/backupus.d new-and-purge
+ExecStart=/bin/true

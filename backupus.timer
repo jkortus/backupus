@@ -1,8 +1,8 @@
 [Unit]
-Description=Timer for backupus
+Description=Main timer for backupus. Pulls all other generated backup timers.
 
 [Timer]
-OnCalendar=*:0/10
+OnStartupSec=120s
 Persistent=false
 
 [Install]

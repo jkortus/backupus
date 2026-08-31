@@ -10,6 +10,7 @@ Source1:        config-example.toml
 Source2:        backupus.service
 Source3:        backupus.timer
 Source4:        zabbix
+Source5:        backupus-generator.sh
 
 BuildArch:      noarch
 Requires:       python3 >= 3.11
@@ -47,6 +48,7 @@ install -D -m 0644 %{SOURCE3} %{buildroot}%{_unitdir}/backupus.timer
 install -D -m 0644 %{SOURCE4}/backupus.conf %{buildroot}%{_sysconfdir}/zabbix_agentd.conf.d/backupus.conf
 install -D -m 0644 %{SOURCE4}/zabbix-backupus %{buildroot}%{_sysconfdir}/sudoers.d/zabbix-backupus
 install -D -m 0644 %{SOURCE4}/backupus-zabbix-template.yaml %{buildroot}%{_docdir}/backupus/backupus-zabbix-template.yaml
+install -D -m 0755 %{SOURCE5} %{buildroot}%{_systemdgeneratordir}/backupus-generator.sh
 
 %files
 %{_bindir}/backupus
@@ -54,6 +56,7 @@ install -D -m 0644 %{SOURCE4}/backupus-zabbix-template.yaml %{buildroot}%{_docdi
 %dir %{_sysconfdir}/backupus.d
 %{_unitdir}/backupus.service
 %{_unitdir}/backupus.timer
+%{_systemdgeneratordir}/backupus-generator.sh
 
 %files zabbix
 %{_sysconfdir}/zabbix_agentd.conf.d/backupus.conf
