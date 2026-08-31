@@ -15,6 +15,7 @@ podman machine ssh $MACHINE "echo export SAFE_TO_RUN_TESTS=1 >> ~/.bashrc"
 echo "*********************************************************************"
 echo "Enter the machine using: podman machine ssh $MACHINE"
 echo "Devel files are in /home/core"
+echo "To do wild stuff in the filesystem use: ostree admin unlock --hotfix"
 echo "Gain root via sudo bash"
 echo "*********************************************************************"
 
