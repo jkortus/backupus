@@ -1,0 +1,20 @@
+#!/bin/bash
+. $(dirname $0)/../functions
+cd_local
+rsync_setup
+$B --config config-empty-rules.toml show || log_error "empty rules config produced an error"
+$B --config config-no-rules.toml show || log_error "no rules config produced an error"
+
+$B --config config-empty-rules.toml new || log_error "new backup creation returned non-zero"
+for file in $(ls /var/testing/rsync/destination); do
+    log_error "$file should not have been created!"
+done
+$B --config config-empty-rules.toml new --suffix abc123 || log_error "manual backup creation failed"
+$B --config config-empty-rules.toml show-manual | grep -q abc123 || log_error "Manual backup is not being shown"
+$B --config config-empty-rules.toml purge || log_error "purging failed"
+$B --config config-empty-rules.toml show-manual | grep -q abc123 || log_error "Manual backup has been deleted by automation"
+
+$B --config config-empty-rules.toml show-overdue | grep "empty-rules" && log_error "Config with no rules shows as overdue"
+
+rsync_cleanup
+exit 0 # clear the error exit from the last command

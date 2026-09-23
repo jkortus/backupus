@@ -187,8 +187,6 @@ class BackupModule:
         self.label = label
         if not isinstance(timeout, int):
             raise TypeError(f"Invalid timeout type: {timeout}")
-        if len(ret_rules) == 0:
-            raise RuntimeError("No retention rules specified.")
         self.timeout = timeout
         if tags is not None:
             if len(tags) == 0:
@@ -238,6 +236,19 @@ class BackupModule:
         """
         now = datetime.now(timezone.utc)
         log.debug(f"Now: {timestamp_to_name(now)}")
+
+        if len(self.ret_rules) == 0:
+            # special case for instances with zero ret_rules (manual backups only)
+            # The sideffect of this is that when the existing rules are changed
+            # to an empty list, none of existing automated backups shows any longer
+            # in any output. This is intentional to avoid mass-deleting existing
+            # backups when the list is emptied. Just to be sure :-).
+            return RetentionRunResult(
+                backups_to_delete=[],
+                backups_to_keep=[],
+                mapping={},
+                seconds_to_new_backup=1.0,
+            )
 
         ret_rules = sorted(
             self.ret_rules, key=lambda x: x.min_age
@@ -424,18 +435,22 @@ class BackupModule:
         raw_ret_rules = toml.get("ret_rules")
         ret_rules = []  # proper objects
         if raw_ret_rules is None:
-            raise ValueError("Missing 'ret_rules' key in config.")
+            log.debug("Missing 'ret_rules' key in config.")
         if not isinstance(raw_ret_rules, list) or len(raw_ret_rules) == 0:
-            raise TypeError("ret_rules must be a non-empty list")
-        for rule in raw_ret_rules:
-            log.debug(f"RetentionRule({rule=})")
-            try:
-                ret_rules.append(RetentionRule(**rule))
-            except:
-                log.error(f"Invalid ret rule: {rule}")  # noqa: TRY400
-                raise
+            log.debug("ret_rules is an empty list")
+        if raw_ret_rules:
+            for rule in raw_ret_rules:
+                log.debug(f"RetentionRule({rule=})")
+                try:
+                    ret_rules.append(RetentionRule(**rule))
+                except:
+                    log.error(f"Invalid ret rule: {rule}")  # noqa: TRY400
+                    raise
         instance_args = copy(toml)
-        del instance_args["ret_rules"]  # processed separately
+        try:
+            del instance_args["ret_rules"]  # processed separately
+        except KeyError:
+            pass
         try:
             del instance_args["module"]  # extra param
         except KeyError:

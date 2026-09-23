@@ -1,0 +1,4 @@
+[no-rules]
+module = "RsyncSnapshot"
+source = "/var/testing/rsync/origin"
+snapshots_dir = "/var/testing/rsync/destination"
