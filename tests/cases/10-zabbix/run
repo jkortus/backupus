@@ -18,6 +18,11 @@ $B --config ./config.toml zabbix-monitor | jq --exit-status '. == {
   }
 }' || log_error "Zabbix monitor output has unexpected structure or values"
 
+log "Test zabbix with manual only backup"
+$B --config ./config-manual.toml zabbix-monitor || log_error "Zabbix monitor on manual backup failed"
+
+log "Manual backups are not to be discovered"
+$B --config ./config-manual.toml zabbix-discovery | jq --exit-status '.==[]' || log_error "Manual only backup discovered while it should be ignored"
 
 rsync_cleanup
 exit 0

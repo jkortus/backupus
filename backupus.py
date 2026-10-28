@@ -963,6 +963,9 @@ def zabbix_discovery(instances: list[BackupModule]) -> str:
     data = []
     used_labels = []
     for instance in instances:
+        if len(instance.ret_rules) == 0:
+            log.debug(f"Manual only instance {instance} skipped")
+            continue
         if instance.label in used_labels:
             raise RuntimeError(f"Duplicit backup label: {instance.label}")
         data.append({"{#LABEL}": f"{instance.label}", "{#DETAIL}": f"{instance}"})
@@ -974,6 +977,9 @@ def zabbix_monitor(instances: list[BackupModule]) -> str:
     """Returns zabbix data for monitoring of an single instance"""
     data = {}
     for instance in instances:
+        if len(instance.ret_rules) == 0:
+            log.debug(f"Manual-only backup {instance} skipped")
+            continue
         min_interval = min([_.min_age for _ in instance.ret_rules])
         ret_result = instance.retention_process()
         if instance.label in data:

@@ -1,0 +1,9 @@
+[backup-example]
+module = "RsyncSnapshot"
+source = "/var/testing/rsync/origin"
+snapshots_dir = "/var/testing/rsync/destination"
+# empty, manual backups only
+ret_rules = [
+
+]
+
